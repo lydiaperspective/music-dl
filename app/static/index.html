@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Album Downloader</title>
+<style>
+  :root {
+    --bg:#14151a; --panel:#1d1f27; --panel2:#262935; --text:#e7e9ee; --muted:#9097a8;
+    --accent:#7c9cff; --ok:#5ec27f; --warn:#e5b04a; --err:#ef6a6a; --radius:12px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; gap:12px; align-items:center; padding:12px 20px; background:var(--panel); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:650; }
+  form { flex:1; display:flex; gap:8px; min-width:240px; }
+  input[type=search] { flex:1; padding:9px 12px; border-radius:8px; border:1px solid #333847; background:var(--bg); color:var(--text); font:inherit; }
+  button { cursor:pointer; border:0; border-radius:8px; padding:9px 14px; font:inherit; background:var(--accent); color:#0c1020; font-weight:600; }
+  button.ghost { background:var(--panel2); color:var(--text); font-weight:500; }
+  button.small { padding:5px 10px; font-size:13px; }
+  button:disabled { opacity:.5; cursor:default; }
+  .badge { font-size:13px; padding:6px 10px; border-radius:999px; background:var(--panel2); color:var(--muted); cursor:pointer; border:1px solid transparent; }
+  .badge.ok { color:var(--ok); }
+  .layout { display:grid; grid-template-columns: 1fr 340px; gap:20px; padding:20px; max-width:1300px; margin:0 auto; }
+  @media (max-width:900px){ .layout { grid-template-columns:1fr; } }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; }
+  .card { background:var(--panel); border-radius:var(--radius); overflow:hidden; cursor:pointer; display:flex; flex-direction:column; transition:transform .1s; }
+  .card:hover { transform:translateY(-2px); }
+  .card img, .ph { width:100%; aspect-ratio:1; object-fit:cover; background:var(--panel2); display:block; }
+  .card .meta { padding:8px 10px 6px; flex:1; }
+  .card .t { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .card .a { color:var(--muted); font-size:13px; }
+  .card button { margin:0 10px 10px; }
+  aside { background:var(--panel); border-radius:var(--radius); padding:14px; align-self:start; position:sticky; top:72px; }
+  aside h2 { font-size:15px; margin:0 0 10px; display:flex; justify-content:space-between; align-items:center; }
+  .job { display:flex; gap:10px; padding:10px 0; border-top:1px solid #2a2d3a; }
+  .job img { width:48px; height:48px; border-radius:6px; object-fit:cover; background:var(--panel2); flex:none; }
+  .job .body { flex:1; min-width:0; }
+  .job .t { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .job .s { font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { height:5px; background:var(--panel2); border-radius:3px; margin:5px 0; overflow:hidden; }
+  .bar > div { height:100%; background:var(--accent); transition:width .3s; }
+  .bar.done > div { background:var(--ok); }
+  .errs { font-size:12px; color:var(--err); margin-top:3px; max-height:90px; overflow:auto; }
+  .x { background:none; color:var(--muted); padding:0 4px; font-size:18px; align-self:flex-start; }
+  .empty { color:var(--muted); font-size:14px; padding:6px 0; }
+  dialog { background:var(--panel); color:var(--text); border:0; border-radius:16px; padding:0; width:min(720px,94vw); max-height:90vh; }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  .dhead { display:flex; gap:18px; padding:20px; }
+  .dhead img { width:200px; height:200px; border-radius:10px; object-fit:cover; background:var(--panel2); flex:none; }
+  .dhead h2 { margin:0 0 4px; font-size:22px; }
+  .dhead .sub { color:var(--muted); margin-bottom:14px; }
+  .actions { display:flex; gap:8px; }
+  ol.tracks { list-style:none; margin:0; padding:0 20px 20px; overflow:auto; max-height:45vh; }
+  ol.tracks li { display:flex; gap:12px; padding:7px 0; border-top:1px solid #2a2d3a; }
+  ol.tracks .n { color:var(--muted); width:26px; text-align:right; flex:none; }
+  ol.tracks .d { margin-left:auto; color:var(--muted); }
+  ol.tracks li.na { opacity:.45; }
+  @media (max-width:560px){ .dhead { flex-direction:column; } .dhead img { width:100%; height:auto; aspect-ratio:1; } }
+  .note { color:var(--muted); font-size:13px; line-height:1.5; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--panel2); padding:10px 16px; border-radius:10px; opacity:0; pointer-events:none; transition:opacity .2s; z-index:20; }
+  .toast.show { opacity:1; }
+  .toast.err { color:var(--err); }
+
+  body { padding-bottom:96px; }
+  .tabs { display:flex; gap:4px; }
+  .tab { background:none; color:var(--muted); font-weight:600; padding:7px 12px; }
+  .tab.active { background:var(--panel2); color:var(--text); }
+  h3.artist { margin:22px 0 10px; font-size:16px; }
+  h3.artist:first-child { margin-top:0; }
+  #player { position:fixed; left:0; right:0; bottom:0; z-index:8; background:var(--panel); border-top:1px solid #2a2d3a; display:flex; align-items:center; gap:14px; padding:10px 18px; }
+  #player[hidden] { display:none; }
+  #player img { width:52px; height:52px; border-radius:6px; object-fit:cover; background:var(--panel2); flex:none; }
+  .pinfo { min-width:0; width:220px; flex:none; }
+  .pinfo div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #pArtist { color:var(--muted); font-size:13px; }
+  .pctl { display:flex; gap:6px; flex:none; }
+  .pctl button { padding:6px 12px; font-size:16px; }
+  #pSeek { flex:1; min-width:80px; accent-color:var(--accent); }
+  #pTime { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; flex:none; }
+  @media (max-width:640px){ .pinfo { width:110px; } #pTime { display:none; } }
+  ol.tracks li.cur .tt { color:var(--accent); }
+  ol.tracks li { cursor:pointer; }
+  ol.tracks li:hover { background:var(--panel2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Album Downloader</h1>
+  <nav class="tabs">
+    <button class="tab active" data-tab="search">Search</button>
+    <button class="tab" data-tab="library">Library</button>
+  </nav>
+  <form id="searchForm">
+    <input type="search" id="q" placeholder="Search albums (artist, title)…" autofocus>
+    <button>Search</button>
+  </form>
+  <span class="badge" id="ytdlpBadge" title="Click to check for a yt-dlp update">yt-dlp: …</span>
+  <span class="badge" id="cookieBadge" title="Manage cookies.txt">cookies: …</span>
+</header>
+
+<div class="layout">
+  <main>
+    <div id="searchView">
+      <div id="status" class="empty">Search for an album to get started.</div>
+      <div class="grid" id="results"></div>
+    </div>
+    <div id="libraryView" hidden>
+      <input type="search" id="libFilter" placeholder="Filter artists or albums…" style="width:100%;max-width:360px;margin-bottom:16px;padding:9px 12px;border-radius:8px;border:1px solid #333847;background:var(--bg);color:var(--text);font:inherit">
+      <div id="libStatus" class="empty"></div>
+      <div id="libList"></div>
+    </div>
+  </main>
+  <aside>
+    <h2>Queue <button class="ghost small" id="clearBtn">Clear finished</button></h2>
+    <div id="queue"><div class="empty">Nothing queued.</div></div>
+  </aside>
+</div>
+
+<dialog id="albumDlg">
+  <div class="dhead">
+    <img id="dCover" referrerpolicy="no-referrer" alt="">
+    <div>
+      <h2 id="dTitle"></h2>
+      <div class="sub" id="dSub"></div>
+      <div class="actions">
+        <button id="dAdd">Add to queue</button>
+        <button class="ghost" id="dClose">Close</button>
+      </div>
+    </div>
+  </div>
+  <ol class="tracks" id="dTracks"></ol>
+</dialog>
+
+<dialog id="cookieDlg">
+  <div style="padding:20px">
+    <h2 style="margin-top:0">YouTube cookies</h2>
+    <p class="note">Needed for age-restricted tracks. Export a Netscape-format <code>cookies.txt</code> from a browser that's signed in to YouTube
+      (e.g. with a "Get cookies.txt LOCALLY" extension) and upload it here. Tip: export from a private window so the session isn't rotated.</p>
+    <p id="cookieInfo" class="note"></p>
+    <div id="browserBox" style="display:none;margin:14px 0;padding:12px;background:var(--panel2);border-radius:10px">
+      <b>Sign in with the remote browser</b>
+      <p class="note" style="margin:6px 0 10px">Opens a Firefox running next to this app. Sign in to YouTube there, then come back and import. Nothing leaves your server.</p>
+      <div class="actions">
+        <button class="ghost small" id="browserOpen">1. Open browser</button>
+        <button class="small" id="browserImport">2. Import cookies</button>
+      </div>
+    </div>
+    <p class="note" style="margin-bottom:6px">Or upload a cookies.txt file:</p>
+    <input type="file" id="cookieFile" accept=".txt,text/plain">
+    <div class="actions" style="margin-top:14px">
+      <button id="cookieUpload">Upload</button>
+      <button class="ghost" id="cookieRemove">Remove</button>
+      <button class="ghost" id="cookieClose">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="libDlg">
+  <div class="dhead">
+    <img id="lCover" alt="">
+    <div>
+      <h2 id="lTitle"></h2>
+      <div class="sub" id="lSub"></div>
+      <div class="actions">
+        <button id="lPlay">▶ Play album</button>
+        <button class="ghost" id="lClose">Close</button>
+      </div>
+    </div>
+  </div>
+  <ol class="tracks" id="lTracks"></ol>
+</dialog>
+
+<div id="player" hidden>
+  <img id="pCover" alt="">
+  <div class="pinfo"><div id="pTitle"></div><div id="pArtist"></div></div>
+  <div class="pctl">
+    <button class="ghost" id="pPrev" title="Previous">⏮</button>
+    <button id="pPlay" title="Play/pause">▶</button>
+    <button class="ghost" id="pNext" title="Next">⏭</button>
+  </div>
+  <input type="range" id="pSeek" min="0" max="1000" value="0">
+  <span id="pTime">0:00 / 0:00</span>
+</div>
+<audio id="audio" preload="metadata"></audio>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let toastTimer;
+function toast(msg, err=false) {
+  const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "toast", 3500);
+}
+async function api(path, opts={}) {
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let m = r.statusText;
+    try { const j = await r.json(); m = typeof j.detail === "string" ? j.detail : m; } catch {}
+    throw new Error(m);
+  }
+  return r.json();
+}
+const fmtImg = (u, cls="") => u ? `<img src="${esc(u)}" referrerpolicy="no-referrer" loading="lazy" alt="">` : `<div class="ph"></div>`;
+
+// ---------- search
+$("#searchForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("#q").value.trim(); if (!q) return;
+  $("#status").textContent = "Searching…"; $("#results").innerHTML = "";
+  try {
+    const res = await api("/api/search?q=" + encodeURIComponent(q));
+    $("#status").textContent = res.length ? "" : "No albums found.";
+    $("#results").innerHTML = res.map(r => `
+      <div class="card" data-id="${esc(r.browseId)}">
+        ${fmtImg(r.preview)}
+        <div class="meta"><div class="t">${esc(r.title)}</div>
+          <div class="a">${esc(r.artist)}${r.year ? " · " + esc(r.year) : ""}</div></div>
+        <button class="small" data-add="${esc(r.browseId)}">+ Queue</button>
+      </div>`).join("");
+  } catch (err) { $("#status").textContent = ""; toast(err.message, true); }
+});
+$("#results").addEventListener("click", e => {
+  const add = e.target.closest("[data-add]");
+  if (add) { e.stopPropagation(); addQueue(add.dataset.add, add); return; }
+  const card = e.target.closest(".card");
+  if (card) openAlbum(card.dataset.id);
+});
+
+// ---------- album dialog
+let currentAlbum = null;
+async function openAlbum(id) {
+  currentAlbum = null;
+  $("#dTitle").textContent = "Loading…"; $("#dSub").textContent = "";
+  $("#dCover").removeAttribute("src"); $("#dTracks").innerHTML = ""; $("#dAdd").disabled = true;
+  $("#albumDlg").showModal();
+  try {
+    const a = await api("/api/album/" + encodeURIComponent(id));
+    currentAlbum = a;
+    $("#dCover").src = a.preview || "";
+    $("#dTitle").textContent = a.title;
+    $("#dSub").textContent = [a.artist, a.year, a.type, a.tracks.length + " tracks"].filter(Boolean).join(" · ");
+    $("#dTracks").innerHTML = a.tracks.map(t => `
+      <li class="${t.available ? "" : "na"}"><span class="n">${esc(t.n)}</span>
+        <span>${esc(t.title)}${t.artists.length && t.artists.join(", ") !== a.artist ? ` <span class="note">— ${esc(t.artists.join(", "))}</span>` : ""}</span>
+        <span class="d">${esc(t.duration || "")}</span></li>`).join("");
+    $("#dAdd").disabled = false;
+  } catch (err) { $("#albumDlg").close(); toast(err.message, true); }
+}
+$("#dAdd").onclick = async () => { if (currentAlbum) { await addQueue(currentAlbum.browseId, $("#dAdd")); $("#albumDlg").close(); } };
+$("#dClose").onclick = () => $("#albumDlg").close();
+$("#albumDlg").addEventListener("click", e => { if (e.target.id === "albumDlg") e.target.close(); });
+
+// ---------- queue
+async function addQueue(id, btn) {
+  if (btn) btn.disabled = true;
+  try { await api("/api/queue", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({browseId:id})}); toast("Added to queue"); refreshQueue(); }
+  catch (err) { toast(err.message, true); }
+  finally { if (btn) btn.disabled = false; }
+}
+const statusText = j => ({queued:"Queued", running:`Downloading ${j.done}/${j.total}${j.current ? " — " + j.current : ""}`,
+  done:`Done (${j.total} tracks)`, cancelled:"Cancelled", failed:"Failed"}[j.status] || j.status);
+async function refreshQueue() {
+  try {
+    const jobs = await api("/api/queue");
+    $("#queue").innerHTML = jobs.length ? jobs.slice().reverse().map(j => {
+      const pct = j.total ? Math.round(100 * j.done / j.total) : 0;
+      return `<div class="job">
+        ${j.preview ? `<img src="${esc(j.preview)}" referrerpolicy="no-referrer" alt="">` : "<img alt=''>"}
+        <div class="body"><div class="t" title="${esc(j.title)}">${esc(j.title)}</div>
+          <div class="s">${esc(j.artist)}</div>
+          <div class="bar ${j.status === "done" ? "done" : ""}"><div style="width:${pct}%"></div></div>
+          <div class="s" title="${esc(statusText(j))}">${esc(statusText(j))}</div>
+          ${j.errors.length ? `<div class="errs">${j.errors.map(esc).join("<br>")}</div>` : ""}</div>
+        <button class="x" data-del="${esc(j.id)}" title="${["queued","running"].includes(j.status) ? "Cancel" : "Remove"}">×</button>
+      </div>`; }).join("") : `<div class="empty">Nothing queued.</div>`;
+  } catch {}
+}
+$("#queue").addEventListener("click", async e => {
+  const b = e.target.closest("[data-del]"); if (!b) return;
+  try { await api("/api/queue/" + b.dataset.del, {method:"DELETE"}); refreshQueue(); } catch (err) { toast(err.message, true); }
+});
+$("#clearBtn").onclick = async () => { await api("/api/queue", {method:"DELETE"}); refreshQueue(); };
+setInterval(() => { if (!document.hidden) refreshQueue(); }, 2000);
+refreshQueue();
+
+// ---------- cookies
+async function refreshCookies() {
+  const c = await api("/api/cookies"); const b = $("#cookieBadge");
+  if (c.present) {
+    b.textContent = `cookies: loaded (${c.youtube_cookies})`; b.className = "badge ok";
+    $("#cookieInfo").textContent = `Current file: ${c.youtube_cookies} YouTube cookies, uploaded ${new Date(c.modified*1000).toLocaleString()}.`;
+  } else {
+    b.textContent = "cookies: none"; b.className = "badge";
+    $("#cookieInfo").textContent = "No cookies uploaded yet.";
+  }
+}
+$("#cookieBadge").onclick = () => { refreshCookies(); $("#cookieDlg").showModal(); };
+$("#cookieClose").onclick = () => $("#cookieDlg").close();
+$("#cookieUpload").onclick = async () => {
+  const f = $("#cookieFile").files[0]; if (!f) return toast("Choose a cookies.txt first", true);
+  const fd = new FormData(); fd.append("file", f);
+  try { await api("/api/cookies", {method:"POST", body:fd}); toast("Cookies saved"); $("#cookieFile").value = ""; refreshCookies(); }
+  catch (err) { toast(err.message, true); }
+};
+let browserUrl = "", canStart = false;
+api("/api/browser").then(b => {
+  if (!b.configured) return;
+  browserUrl = b.url || `${location.protocol}//${location.hostname}:3000`;
+  canStart = b.canStart;
+  $("#browserBox").style.display = "block";
+}).catch(() => {});
+async function waitUp(url, tries=60) {
+  for (let i = 0; i < tries; i++) {
+    try { await fetch(url, {mode:"no-cors", credentials:"omit", cache:"no-store"}); return; } catch {}
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  throw new Error("the browser didn't come up in time");
+}
+$("#browserOpen").onclick = async e => {
+  const btn = e.target;
+  const w = window.open("", "_blank");   // open now so popup blockers allow it, navigate once ready
+  if (w) w.document.body.textContent = "Starting browser…";
+  btn.disabled = true; btn.textContent = "Starting…";
+  try {
+    if (canStart) await api("/api/browser/start", {method:"POST"});
+    await waitUp(browserUrl);
+    if (w) w.location = browserUrl; else window.open(browserUrl, "_blank");
+  } catch (err) { if (w) w.close(); toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = "1. Open browser"; }
+};
+$("#browserImport").onclick = async e => {
+  e.target.disabled = true;
+  try { await api("/api/cookies/from-browser", {method:"POST"}); toast("Cookies imported from browser"); refreshCookies(); }
+  catch (err) { toast(err.message, true); }
+  finally { e.target.disabled = false; }
+};
+$("#cookieRemove").onclick = async () => { await api("/api/cookies", {method:"DELETE"}); refreshCookies(); };
+refreshCookies();
+
+// ---------- yt-dlp version / update
+async function refreshYtdlp(announce=false) {
+  try {
+    const s = await api("/api/ytdlp");
+    $("#ytdlpBadge").textContent = s.checking ? "yt-dlp: updating…" : "yt-dlp: " + s.version;
+    if (announce && !s.checking && s.message) toast(s.message, s.message.startsWith("update failed"));
+    return s;
+  } catch {}
+}
+$("#ytdlpBadge").onclick = async () => {
+  await api("/api/ytdlp/update", {method:"POST"}).catch(() => {});
+  $("#ytdlpBadge").textContent = "yt-dlp: updating…";
+  const t = setInterval(async () => {
+    const s = await refreshYtdlp();
+    if (s && !s.checking) { clearInterval(t); refreshYtdlp(true); }
+  }, 2000);
+};
+refreshYtdlp();
+setInterval(() => { if (!document.hidden) refreshYtdlp(); }, 60000);
+
+// ---------- tabs
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
+  const lib = b.dataset.tab === "library";
+  $("#searchView").hidden = lib; $("#libraryView").hidden = !lib; $("#searchForm").style.display = lib ? "none" : "";
+  if (lib) loadLibrary();
+});
+
+// ---------- library
+let lib = [];
+const coverUrl = (artist, album) => `/api/library/cover?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album)}`;
+async function loadLibrary() {
+  $("#libStatus").textContent = "Loading…";
+  try { lib = await api("/api/library"); renderLibrary(); } catch (err) { $("#libStatus").textContent = ""; toast(err.message, true); }
+}
+function renderLibrary() {
+  const f = $("#libFilter").value.trim().toLowerCase();
+  const html = lib.map(a => {
+    const albums = a.albums.filter(b => !f || a.artist.toLowerCase().includes(f) || b.album.toLowerCase().includes(f));
+    if (!albums.length) return "";
+    return `<h3 class="artist">${esc(a.artist)}</h3><div class="grid">${albums.map(b => `
+      <div class="card" data-artist="${esc(a.artist)}" data-album="${esc(b.album)}">
+        ${b.hasCover ? `<img src="${esc(coverUrl(a.artist, b.album))}" loading="lazy" alt="">` : `<div class="ph"></div>`}
+        <div class="meta"><div class="t">${esc(b.album)}</div><div class="a">${b.tracks} tracks</div></div>
+      </div>`).join("")}</div>`;
+  }).join("");
+  $("#libList").innerHTML = html;
+  $("#libStatus").textContent = html ? "" : (lib.length ? "No matches." : "Nothing downloaded yet.");
+}
+$("#libFilter").addEventListener("input", renderLibrary);
+$("#libList").addEventListener("click", e => {
+  const c = e.target.closest(".card"); if (c) openLibAlbum(c.dataset.artist, c.dataset.album);
+});
+
+let libAlbum = null;
+async function openLibAlbum(artist, album) {
+  libAlbum = null;
+  $("#lTitle").textContent = album; $("#lSub").textContent = artist; $("#lTracks").innerHTML = "";
+  $("#lCover").src = coverUrl(artist, album); $("#lPlay").disabled = true;
+  $("#libDlg").showModal();
+  try {
+    const a = await api(`/api/library/album?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album)}`);
+    libAlbum = a;
+    $("#lSub").textContent = `${artist} · ${a.tracks.length} tracks`;
+    $("#lTracks").innerHTML = a.tracks.map((t, i) => `
+      <li data-i="${i}"><span class="n">${esc(t.n || i + 1)}</span><span class="tt">${esc(t.title)}</span>
+        <span class="d">${esc(fmtTime(t.duration))}</span></li>`).join("");
+    $("#lPlay").disabled = !a.tracks.length;
+  } catch (err) { $("#libDlg").close(); toast(err.message, true); }
+}
+$("#lTracks").addEventListener("click", e => {
+  const li = e.target.closest("li"); if (li && libAlbum) { playList(libAlbum, +li.dataset.i); $("#libDlg").close(); }
+});
+$("#lPlay").onclick = () => { if (libAlbum) { playList(libAlbum, 0); $("#libDlg").close(); } };
+$("#lClose").onclick = () => $("#libDlg").close();
+$("#libDlg").addEventListener("click", e => { if (e.target.id === "libDlg") e.target.close(); });
+
+// ---------- player
+const audio = $("#audio");
+let playlist = [], idx = -1, dragging = false;
+function fmtTime(s) { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+function playList(album, i) {
+  playlist = album.tracks.map(t => ({...t, album: album.album, artist: t.artist || album.artist, cover: album.hasCover ? coverUrl(album.artist, album.album) : ""}));
+  playAt(i);
+}
+function playAt(i) {
+  if (i < 0 || i >= playlist.length) return;
+  idx = i; const t = playlist[i];
+  audio.src = "/api/library/stream?path=" + encodeURIComponent(t.path);
+  audio.play().catch(() => {});
+  $("#player").hidden = false;
+  $("#pTitle").textContent = t.title; $("#pArtist").textContent = `${t.artist} — ${t.album}`;
+  if (t.cover) $("#pCover").src = t.cover; else $("#pCover").removeAttribute("src");
+  document.title = `${t.title} · Album Downloader`;
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({title: t.title, artist: t.artist, album: t.album,
+      artwork: t.cover ? [{src: new URL(t.cover, location.href).href}] : []});
+  }
+}
+audio.addEventListener("ended", () => playAt(idx + 1));
+audio.addEventListener("play", () => $("#pPlay").textContent = "⏸");
+audio.addEventListener("pause", () => $("#pPlay").textContent = "▶");
+audio.addEventListener("timeupdate", () => {
+  $("#pTime").textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
+  if (!dragging && audio.duration) $("#pSeek").value = Math.round(1000 * audio.currentTime / audio.duration);
+});
+$("#pSeek").addEventListener("pointerdown", () => dragging = true);
+$("#pSeek").addEventListener("pointerup", () => dragging = false);
+$("#pSeek").addEventListener("input", e => { if (audio.duration) audio.currentTime = audio.duration * e.target.value / 1000; });
+$("#pPlay").onclick = () => audio.paused ? audio.play() : audio.pause();
+$("#pPrev").onclick = () => audio.currentTime > 3 ? (audio.currentTime = 0) : playAt(idx - 1);
+$("#pNext").onclick = () => playAt(idx + 1);
+if ("mediaSession" in navigator) {
+  navigator.mediaSession.setActionHandler("previoustrack", () => playAt(idx - 1));
+  navigator.mediaSession.setActionHandler("nexttrack", () => playAt(idx + 1));
+}
+</script>
+</body>
+</html>

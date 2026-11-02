@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the music-dl browser sidecar on request
+
+[Socket]
+ListenStream=8099
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

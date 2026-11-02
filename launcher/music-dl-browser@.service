@@ -1,0 +1,8 @@
+[Unit]
+Description=Start music-dl browser sidecar (connection %i)
+
+[Service]
+ExecStart=@LAUNCH@
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal

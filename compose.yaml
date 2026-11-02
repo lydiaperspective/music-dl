@@ -1,0 +1,52 @@
+services:
+  music-dl:
+    build: .
+    image: localhost/music-dl
+    container_name: music-dl
+    restart: unless-stopped
+    # keep-id makes downloaded files owned by your user (rootless podman)
+    userns_mode: keep-id
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    ports:
+      - "8080:8080"
+    environment:
+      AUDIO_FORMAT: m4a           # opus (copied as-is, no re-encode) | mp3 | m4a
+      AUDIO_BITRATE: 192          # kbps for mp3/m4a; ignored for opus
+      YTDLP_UPDATE_HOURS: 6       # 0 = only check at startup
+      # Enables the "Sign in with the remote browser" option in the cookies dialog:
+      REMOTE_BROWSER_PROFILE: /browser-profile
+      # "Open browser" starts the sidecar via the host launcher (run ./install-launcher.sh once):
+      REMOTE_BROWSER_START_URL: http://host.containers.internal:8099/
+      # REMOTE_BROWSER_URL: http://myserver:3000   # only if the default host:3000 link is wrong
+    volumes:
+      - ./music:/music:Z
+      - ./config:/config:z   # lowercase z: the browser sidecar also reads cookies.txt from here
+      - ./browser:/browser-profile:ro,z
+
+  # OPTIONAL remote browser: start with   podman compose --profile browser up -d
+  # Firefox streamed to http://<host>:3000. Sign in to YouTube there, then click
+  # "Import cookies" in the downloader. The sidecar stops itself once cookies are
+  # saved (or after AUTOSTOP_MINUTES). Run the command again to bring it back.
+  browser:
+    image: lscr.io/linuxserver/firefox:latest
+    profiles: ["browser"]
+    container_name: music-dl-browser
+    restart: "no"               # must stay stopped after auto-stop
+    userns_mode: keep-id
+    user: "0:0"                 # the image's init must start as (namespaced) root; PUID/PGID below drop to your user
+    shm_size: "1gb"
+    ports:
+      - "3000:3000"
+    environment:
+      PUID: "${HOST_UID:-1000}"
+      PGID: "${HOST_GID:-1000}"
+      TZ: America/Moncton
+      FIREFOX_CLI: https://www.youtube.com/
+      AUTOSTOP_MINUTES: "30"    # safety net if you never import
+      # This browser holds your Google session - set a login and don't expose it publicly:
+      CUSTOM_USER: lydia
+      PASSWORD: change-me
+    volumes:
+      - ./browser:/config:z
+      - ./config:/downloader-config:ro,z
+      - ./browser-autostop.sh:/custom-services.d/autostop:ro,z

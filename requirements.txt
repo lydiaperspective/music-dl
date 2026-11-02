@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+python-multipart
+ytmusicapi
+yt-dlp[default]
+mutagen

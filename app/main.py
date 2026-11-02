@@ -1,0 +1,688 @@
+"""Album downloader: search YouTube Music, queue albums, download with yt-dlp, tag with mutagen."""
+import base64
+import importlib
+import os
+import queue
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from mutagen import File as MutagenFile
+from fastapi.staticfiles import StaticFiles
+from mutagen.flac import Picture
+from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2, TRCK, ID3NoHeaderError
+from mutagen.mp4 import MP4, MP4Cover
+from mutagen.oggopus import OggOpus
+from pydantic import BaseModel
+from ytmusicapi import YTMusic
+
+MUSIC_DIR = Path(os.environ.get("MUSIC_DIR", "/music"))
+CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
+AUDIO_FORMAT = os.environ.get("AUDIO_FORMAT", "opus").lower()
+if AUDIO_FORMAT not in ("opus", "mp3", "m4a"):
+    raise SystemExit(f"AUDIO_FORMAT must be opus, mp3 or m4a (got {AUDIO_FORMAT})")
+# Target bitrate in kbps for mp3/m4a (0 = default: mp3 best VBR, m4a 192). Opus is copied from YouTube as-is.
+AUDIO_BITRATE = int(os.environ.get("AUDIO_BITRATE", "0") or 0)
+if AUDIO_BITRATE and not 32 <= AUDIO_BITRATE <= 512:
+    raise SystemExit(f"AUDIO_BITRATE must be between 32 and 512 kbps (got {AUDIO_BITRATE})")
+if AUDIO_BITRATE and AUDIO_FORMAT == "opus":
+    print("[config] AUDIO_BITRATE is ignored for opus (the stream is copied untouched); use mp3 or m4a", flush=True)
+COOKIES = CONFIG_DIR / "cookies.txt"
+INCOMING = MUSIC_DIR / ".incoming"
+
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+
+# yt-dlp lives in /config/ytdlp-lib once self-updated; it shadows the copy baked into the image.
+YTDLP_LIB = CONFIG_DIR / "ytdlp-lib"
+YTDLP_UPDATE_HOURS = float(os.environ.get("YTDLP_UPDATE_HOURS", "6"))  # 0 disables the schedule
+if YTDLP_LIB.exists():
+    sys.path.insert(0, str(YTDLP_LIB))
+import yt_dlp  # noqa: E402
+
+app = FastAPI(title="Album Downloader")
+ytm = YTMusic()
+
+
+# ---------------------------------------------------------------- helpers
+def sanitize(s, fallback="Unknown"):
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", s or "").strip().strip(".").strip()
+    return s[:150] or fallback
+
+
+def best_thumb(thumbs, size=600):
+    if not thumbs:
+        return None
+    url = thumbs[-1]["url"]
+    return re.sub(r"=w\d+-h\d+", f"=w{size}-h{size}", url)
+
+
+def names(artists):
+    return [a["name"] for a in (artists or []) if a.get("name")]
+
+
+def normalize_album(a, browse_id):
+    artists = names(a.get("artists"))
+    tracks = []
+    for i, t in enumerate(a.get("tracks") or [], 1):
+        tracks.append(
+            {
+                "n": t.get("trackNumber") or i,
+                "title": t.get("title") or f"Track {i}",
+                "videoId": t.get("videoId"),
+                "duration": t.get("duration"),
+                "artists": names(t.get("artists")),
+                "available": bool(t.get("videoId")) and t.get("isAvailable", True),
+            }
+        )
+    return {
+        "browseId": browse_id,
+        "title": a.get("title") or "Unknown Album",
+        "artist": artists[0] if artists else "Unknown Artist",
+        "artists": artists,
+        "year": a.get("year"),
+        "type": a.get("type"),
+        "cover": best_thumb(a.get("thumbnails"), 1200),
+        "preview": best_thumb(a.get("thumbnails"), 600),
+        "tracks": tracks,
+    }
+
+
+def fetch_bytes(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read()
+
+
+def image_mime(data):
+    return "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
+
+
+# ---------------------------------------------------------------- tagging
+def tag_file(path: Path, m: dict, cover: bytes | None):
+    fmt = path.suffix.lower().lstrip(".")
+    mime = image_mime(cover) if cover else None
+    if fmt == "mp3":
+        try:
+            tags = ID3(path)
+        except ID3NoHeaderError:
+            tags = ID3()
+        tags.add(TIT2(encoding=3, text=m["title"]))
+        tags.add(TPE1(encoding=3, text=m["artist"]))
+        tags.add(TPE2(encoding=3, text=m["album_artist"]))
+        tags.add(TALB(encoding=3, text=m["album"]))
+        tags.add(TRCK(encoding=3, text=f"{m['n']}/{m['total']}"))
+        if m.get("year"):
+            tags.add(TDRC(encoding=3, text=str(m["year"])))
+        if cover:
+            tags.delall("APIC")
+            tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=cover))
+        tags.save(path, v2_version=3)
+    elif fmt == "m4a":
+        audio = MP4(path)
+        audio["\xa9nam"] = [m["title"]]
+        audio["\xa9ART"] = [m["artist"]]
+        audio["aART"] = [m["album_artist"]]
+        audio["\xa9alb"] = [m["album"]]
+        audio["trkn"] = [(m["n"], m["total"])]
+        if m.get("year"):
+            audio["\xa9day"] = [str(m["year"])]
+        if cover:
+            fmt_c = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
+            audio["covr"] = [MP4Cover(cover, imageformat=fmt_c)]
+        audio.save()
+    elif fmt == "opus":
+        audio = OggOpus(path)
+        audio["title"] = [m["title"]]
+        audio["artist"] = [m["artist"]]
+        audio["albumartist"] = [m["album_artist"]]
+        audio["album"] = [m["album"]]
+        audio["tracknumber"] = [str(m["n"])]
+        audio["tracktotal"] = [str(m["total"])]
+        if m.get("year"):
+            audio["date"] = [str(m["year"])]
+        if cover:
+            pic = Picture()
+            pic.type = 3
+            pic.mime = mime
+            pic.desc = "Cover"
+            pic.data = cover
+            audio["metadata_block_picture"] = [base64.b64encode(pic.write()).decode()]
+        audio.save()
+    else:
+        raise ValueError(f"unsupported format {fmt}")
+
+
+# ---------------------------------------------------------------- downloading
+def download_track(video_id: str, tmpdir: Path, cookie_file: Path | None) -> Path:
+    pp = {"key": "FFmpegExtractAudio", "preferredcodec": AUDIO_FORMAT}
+    if AUDIO_FORMAT == "mp3":
+        pp["preferredquality"] = str(AUDIO_BITRATE) if AUDIO_BITRATE else "0"  # 0 = best VBR
+    elif AUDIO_FORMAT == "m4a":
+        pp["preferredquality"] = str(AUDIO_BITRATE or 192)
+    opts = {
+        "format": "bestaudio/best",
+        "outtmpl": str(tmpdir / "%(id)s.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "postprocessors": [pp],
+    }
+    if cookie_file:
+        opts["cookiefile"] = str(cookie_file)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([f"https://music.youtube.com/watch?v={video_id}"])
+    out = tmpdir / f"{video_id}.{AUDIO_FORMAT}"
+    if not out.exists():
+        raise RuntimeError("yt-dlp produced no output file")
+    return out
+
+
+def friendly_error(e: Exception) -> str:
+    msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).strip()
+    low = msg.lower()
+    if "confirm your age" in low or "age-restricted" in low or "age restricted" in low:
+        return "age-restricted: upload a cookies.txt from a signed-in account"
+    if "sign in to confirm" in low:
+        return "YouTube wants a sign-in: upload a cookies.txt"
+    return msg.splitlines()[-1][:300] if msg else e.__class__.__name__
+
+
+# ---------------------------------------------------------------- queue
+jobs: dict[str, dict] = {}
+job_order: list[str] = []
+lock = threading.Lock()
+work_q: "queue.Queue[str]" = queue.Queue()
+
+
+def run_job(job):
+    album = job["_album"]
+    job["status"] = "running"
+    album_dir = MUSIC_DIR / sanitize(album["artist"], "Unknown Artist") / sanitize(album["title"], "Unknown Album")
+    album_dir.mkdir(parents=True, exist_ok=True)
+    INCOMING.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(dir=INCOMING))
+    cookie_copy = None
+    try:
+        cover = None
+        if album.get("cover"):
+            try:
+                cover = fetch_bytes(album["cover"])
+                ext = "png" if image_mime(cover) == "image/png" else "jpg"
+                target = album_dir / f"cover.{ext}"
+                if not target.exists():
+                    target.write_bytes(cover)
+            except Exception as e:  # cover is nice-to-have
+                job["errors"].append(f"cover art: {friendly_error(e)}")
+        if COOKIES.exists():
+            cookie_copy = tmp / "cookies.txt"
+            shutil.copy(COOKIES, cookie_copy)
+
+        total = len(album["tracks"])
+        for t in album["tracks"]:
+            if job["_cancel"]:
+                job["status"] = "cancelled"
+                return
+            job["current"] = t["title"]
+            final = album_dir / f"{t['n']:02d} - {sanitize(t['title'], 'Track')}.{AUDIO_FORMAT}"
+            if not t["available"]:
+                job["errors"].append(f"{t['title']}: unavailable")
+            elif final.exists():
+                pass
+            else:
+                try:
+                    src = download_track(t["videoId"], tmp, cookie_copy)
+                    tag_file(
+                        src,
+                        {
+                            "title": t["title"],
+                            "artist": ", ".join(t["artists"]) or album["artist"],
+                            "album_artist": album["artist"],
+                            "album": album["title"],
+                            "n": t["n"],
+                            "total": total,
+                            "year": album.get("year"),
+                        },
+                        cover,
+                    )
+                    shutil.move(str(src), final)
+                except Exception as e:
+                    job["errors"].append(f"{t['title']}: {friendly_error(e)}")
+            job["done"] += 1
+        job["current"] = None
+        job["status"] = "done"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        job["finished"] = time.time()
+
+
+def worker():
+    while True:
+        jid = work_q.get()
+        job = jobs.get(jid)
+        if not job or job["status"] != "queued":
+            continue
+        try:
+            with job_lock:  # an yt-dlp update waits for this to finish
+                run_job(job)
+        except Exception as e:
+            job["status"] = "failed"
+            job["errors"].append(friendly_error(e))
+            job["finished"] = time.time()
+        # every track failed for a non-age reason -> yt-dlp may be outdated; try updating
+        age = any("age-restricted" in x or "sign-in" in x for x in job["errors"])
+        if job["total"] and len(job["errors"]) >= job["total"] and not age:
+            if time.time() - (update_state["last"] or 0) > 1800:
+                threading.Thread(target=update_ytdlp, daemon=True).start()
+
+
+# ---------------------------------------------------------------- yt-dlp self-update
+job_lock = threading.Lock()  # held while a job is downloading
+update_state = {"checking": False, "last": None, "message": ""}
+
+
+def ytdlp_version():
+    return yt_dlp.version.__version__
+
+
+def reload_ytdlp():
+    global yt_dlp
+    for k in [k for k in sys.modules if k.split(".")[0] in ("yt_dlp", "yt_dlp_ejs")]:
+        del sys.modules[k]
+    importlib.invalidate_caches()
+    yt_dlp = importlib.import_module("yt_dlp")
+
+
+def update_ytdlp():
+    if update_state["checking"]:
+        return
+    update_state["checking"] = True
+    msg = ""
+    try:
+        staging = CONFIG_DIR / "ytdlp-lib.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        r = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "--no-deps", "--upgrade",
+             "--target", str(staging), "yt-dlp", "yt-dlp-ejs"],
+            capture_output=True, text=True, timeout=300,
+        )
+        if r.returncode:
+            lines = r.stderr.strip().splitlines()
+            raise RuntimeError(lines[-1] if lines else "pip failed")
+        m = re.search(r'__version__\s*=\s*[\'"]([^\'"]+)', (staging / "yt_dlp" / "version.py").read_text())
+        new = m.group(1) if m else "?"
+        if new == ytdlp_version():
+            shutil.rmtree(staging, ignore_errors=True)
+            msg = f"yt-dlp {new} is up to date"
+        else:
+            with job_lock:  # waits for any running download to finish
+                shutil.rmtree(YTDLP_LIB, ignore_errors=True)
+                staging.rename(YTDLP_LIB)
+                if str(YTDLP_LIB) not in sys.path:
+                    sys.path.insert(0, str(YTDLP_LIB))
+                reload_ytdlp()
+            msg = f"updated yt-dlp to {ytdlp_version()}"
+    except Exception as e:
+        msg = f"update failed: {friendly_error(e)}"
+    finally:
+        update_state.update(checking=False, last=time.time(), message=msg)
+        print(f"[yt-dlp] {msg}", flush=True)
+
+
+def update_loop():
+    time.sleep(20)
+    while True:
+        update_ytdlp()
+        if YTDLP_UPDATE_HOURS <= 0:
+            return
+        time.sleep(YTDLP_UPDATE_HOURS * 3600)
+
+
+threading.Thread(target=worker, daemon=True).start()
+threading.Thread(target=update_loop, daemon=True).start()
+
+
+def public(job):
+    return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+# ---------------------------------------------------------------- API
+@app.get("/api/config")
+def config():
+    return {"format": AUDIO_FORMAT, "bitrate": AUDIO_BITRATE}
+
+
+@app.get("/api/ytdlp")
+def ytdlp_status():
+    return {"version": ytdlp_version(), **update_state}
+
+
+@app.post("/api/ytdlp/update")
+def ytdlp_update():
+    if not update_state["checking"]:
+        threading.Thread(target=update_ytdlp, daemon=True).start()
+    return {"version": ytdlp_version(), **update_state}
+
+
+@app.get("/api/search")
+def search(q: str):
+    q = q.strip()
+    if not q:
+        return []
+    try:
+        res = ytm.search(q, filter="albums", limit=24)
+    except Exception as e:
+        raise HTTPException(502, f"search failed: {friendly_error(e)}")
+    out = []
+    for r in res:
+        if not r.get("browseId"):
+            continue
+        out.append(
+            {
+                "browseId": r["browseId"],
+                "title": r.get("title"),
+                "artist": ", ".join(names(r.get("artists"))) or "Unknown Artist",
+                "year": r.get("year"),
+                "type": r.get("type"),
+                "preview": best_thumb(r.get("thumbnails"), 400),
+            }
+        )
+    return out
+
+
+@app.get("/api/album/{browse_id}")
+def album(browse_id: str):
+    try:
+        return normalize_album(ytm.get_album(browse_id), browse_id)
+    except Exception as e:
+        raise HTTPException(502, f"could not load album: {friendly_error(e)}")
+
+
+class QueueReq(BaseModel):
+    browseId: str
+
+
+@app.post("/api/queue")
+def enqueue(req: QueueReq):
+    with lock:
+        for j in jobs.values():
+            if j["browseId"] == req.browseId and j["status"] in ("queued", "running"):
+                raise HTTPException(409, "already in the queue")
+    try:
+        a = normalize_album(ytm.get_album(req.browseId), req.browseId)
+    except Exception as e:
+        raise HTTPException(502, f"could not load album: {friendly_error(e)}")
+    if not a["tracks"]:
+        raise HTTPException(422, "album has no tracks")
+    jid = uuid.uuid4().hex[:10]
+    job = {
+        "id": jid,
+        "browseId": req.browseId,
+        "title": a["title"],
+        "artist": a["artist"],
+        "preview": a["preview"],
+        "status": "queued",
+        "total": len(a["tracks"]),
+        "done": 0,
+        "current": None,
+        "errors": [],
+        "created": time.time(),
+        "finished": None,
+        "_album": a,
+        "_cancel": False,
+    }
+    with lock:
+        jobs[jid] = job
+        job_order.append(jid)
+    work_q.put(jid)
+    return public(job)
+
+
+@app.get("/api/queue")
+def list_queue():
+    with lock:
+        return [public(jobs[i]) for i in job_order if i in jobs]
+
+
+@app.delete("/api/queue/{jid}")
+def cancel_or_remove(jid: str):
+    with lock:
+        job = jobs.get(jid)
+        if not job:
+            raise HTTPException(404, "no such job")
+        if job["status"] == "queued":
+            job["status"] = "cancelled"
+        elif job["status"] == "running":
+            job["_cancel"] = True
+        else:
+            jobs.pop(jid)
+            job_order.remove(jid)
+    return {"ok": True}
+
+
+@app.delete("/api/queue")
+def clear_finished():
+    with lock:
+        for jid in list(job_order):
+            if jobs[jid]["status"] in ("done", "cancelled", "failed"):
+                jobs.pop(jid)
+                job_order.remove(jid)
+    return {"ok": True}
+
+
+@app.get("/api/cookies")
+def cookies_status():
+    if not COOKIES.exists():
+        return {"present": False}
+    text = COOKIES.read_text(errors="ignore")
+    yt = sum(1 for l in text.splitlines() if "youtube.com" in l and not l.startswith("# "))
+    return {"present": True, "youtube_cookies": yt, "modified": COOKIES.stat().st_mtime}
+
+
+def save_cookies(data: str):
+    lines = [l for l in data.splitlines() if l.strip() and not l.startswith("#") or l.startswith("#HttpOnly_")]
+    cookie_lines = [l for l in lines if l.count("\t") >= 6]
+    if not cookie_lines:
+        raise HTTPException(422, "that doesn't look like a Netscape-format cookies.txt")
+    if not any("youtube.com" in l for l in cookie_lines):
+        raise HTTPException(422, "no youtube.com cookies found in that file")
+    if not data.lstrip().startswith("# Netscape HTTP Cookie File"):
+        data = "# Netscape HTTP Cookie File\n" + data
+    COOKIES.write_text(data)
+    COOKIES.chmod(0o600)
+    return cookies_status()
+
+
+@app.post("/api/cookies")
+async def upload_cookies(file: UploadFile = File(...)):
+    data = (await file.read()).decode("utf-8", errors="ignore").replace("\r\n", "\n")
+    return save_cookies(data)
+
+
+# ---- remote browser (optional sidecar: Firefox streamed to the web, profile shared read-only)
+BROWSER_PROFILE = Path(os.environ["REMOTE_BROWSER_PROFILE"]) if os.environ.get("REMOTE_BROWSER_PROFILE") else None
+BROWSER_START_URL = os.environ.get("REMOTE_BROWSER_START_URL", "")  # host launcher, see install-launcher.sh
+BROWSER_URL = os.environ.get("REMOTE_BROWSER_URL", "")  # blank = same host as the UI, port 3000
+SIGNED_IN_COOKIES = {"SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "LOGIN_INFO"}
+
+
+def netscape_from_firefox(profile_root: Path) -> str:
+    dbs = sorted(profile_root.rglob("cookies.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not dbs:
+        raise HTTPException(404, "no Firefox profile found yet - open the browser once and sign in first")
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        for suffix in ("", "-wal", "-shm"):  # Firefox keeps recent cookies in the WAL
+            src = Path(str(dbs[0]) + suffix)
+            if src.exists():
+                shutil.copy(src, tmp / ("cookies.sqlite" + suffix))
+        con = sqlite3.connect(tmp / "cookies.sqlite")
+        try:
+            rows = con.execute(
+                "SELECT host, path, isSecure, expiry, name, value, isHttpOnly FROM moz_cookies "
+                "WHERE host LIKE '%youtube.com' OR host LIKE '%google.com'"
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        raise HTTPException(500, f"could not read the browser's cookie database: {e}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if not any(r[4] in SIGNED_IN_COOKIES for r in rows):
+        raise HTTPException(422, "no signed-in Google session found in the browser yet")
+    out = ["# Netscape HTTP Cookie File"]
+    for host, path, secure, expiry, name, value, httponly in rows:
+        expiry = int(expiry or 0)
+        if expiry > 10**11:  # some Firefox versions store milliseconds
+            expiry //= 1000
+        out.append(
+            "\t".join(
+                [
+                    ("#HttpOnly_" if httponly else "") + host,
+                    "TRUE" if host.startswith(".") else "FALSE",
+                    path,
+                    "TRUE" if secure else "FALSE",
+                    str(expiry),
+                    name,
+                    value,
+                ]
+            )
+        )
+    return "\n".join(out) + "\n"
+
+
+@app.get("/api/browser")
+def browser_info():
+    return {
+        "configured": bool(BROWSER_PROFILE and BROWSER_PROFILE.exists()),
+        "url": BROWSER_URL,
+        "canStart": bool(BROWSER_START_URL),
+    }
+
+
+@app.post("/api/browser/start")
+def browser_start():
+    if not BROWSER_START_URL:
+        return {"started": False}
+    try:
+        with urllib.request.urlopen(BROWSER_START_URL, timeout=60) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        raise HTTPException(502, e.read().decode(errors="ignore")[:300] or "launcher returned an error")
+    except Exception as e:
+        raise HTTPException(502, f"couldn't reach the browser launcher ({e}) - run install-launcher.sh on the host")
+    return {"started": True}
+
+
+@app.post("/api/cookies/from-browser")
+def cookies_from_browser():
+    if not (BROWSER_PROFILE and BROWSER_PROFILE.exists()):
+        raise HTTPException(404, "remote browser isn't set up (see compose.yaml)")
+    return save_cookies(netscape_from_firefox(BROWSER_PROFILE))
+
+
+@app.delete("/api/cookies")
+def delete_cookies():
+    COOKIES.unlink(missing_ok=True)
+    return {"present": False}
+
+
+# ---------------------------------------------------------------- library (browse + play what's downloaded)
+AUDIO_TYPES = {".opus": "audio/ogg", ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac"}
+COVER_NAMES = ("cover.jpg", "cover.png", "folder.jpg", "folder.png")
+
+
+def lib_path(rel: str) -> Path:
+    """Resolve a path inside MUSIC_DIR; reject traversal and hidden folders."""
+    root = MUSIC_DIR.resolve()
+    p = (root / rel).resolve()
+    if p != root and root not in p.parents:
+        raise HTTPException(404, "not found")
+    if any(part.startswith(".") for part in p.relative_to(root).parts):
+        raise HTTPException(404, "not found")
+    return p
+
+
+def subdirs(p: Path):
+    return sorted((d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".")), key=lambda d: d.name.lower())
+
+
+def find_cover(d: Path):
+    for n in COVER_NAMES:
+        if (d / n).is_file():
+            return d / n
+    return None
+
+
+def track_info(f: Path) -> dict:
+    info = {"title": f.stem, "n": 0, "duration": 0, "artist": None}
+    try:
+        a = MutagenFile(f, easy=True)
+        if a is not None:
+            t = a.tags or {}
+            info["title"] = (t.get("title") or [f.stem])[0]
+            info["artist"] = (t.get("artist") or [None])[0]
+            tn = (t.get("tracknumber") or ["0"])[0]
+            info["n"] = int(str(tn).split("/")[0] or 0)
+            info["duration"] = int(a.info.length)
+    except Exception:
+        pass
+    return info
+
+
+@app.get("/api/library")
+def library():
+    out = []
+    for ad in subdirs(MUSIC_DIR):
+        albums = []
+        for bd in subdirs(ad):
+            n = sum(1 for f in bd.iterdir() if f.suffix.lower() in AUDIO_TYPES and not f.name.startswith("."))
+            if n:
+                albums.append({"album": bd.name, "tracks": n, "hasCover": find_cover(bd) is not None})
+        if albums:
+            out.append({"artist": ad.name, "albums": albums})
+    return out
+
+
+@app.get("/api/library/album")
+def library_album(artist: str, album: str):
+    d = lib_path(f"{artist}/{album}")
+    if not d.is_dir():
+        raise HTTPException(404, "no such album")
+    root = MUSIC_DIR.resolve()
+    tracks = []
+    for f in sorted(d.iterdir()):
+        if f.suffix.lower() in AUDIO_TYPES and not f.name.startswith("."):
+            tracks.append({"path": f.relative_to(root).as_posix(), **track_info(f)})
+    tracks.sort(key=lambda t: (t["n"] or 999, t["path"]))
+    return {"artist": artist, "album": album, "hasCover": find_cover(d) is not None, "tracks": tracks}
+
+
+@app.get("/api/library/cover")
+def library_cover(artist: str, album: str):
+    c = find_cover(lib_path(f"{artist}/{album}"))
+    if not c:
+        raise HTTPException(404, "no cover")
+    return FileResponse(c, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/api/library/stream")
+def library_stream(path: str):
+    f = lib_path(path)
+    if not f.is_file() or f.suffix.lower() not in AUDIO_TYPES:
+        raise HTTPException(404, "not found")
+    return FileResponse(f, media_type=AUDIO_TYPES[f.suffix.lower()])  # supports Range requests for seeking
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")
