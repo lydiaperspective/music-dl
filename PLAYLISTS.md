@@ -16,6 +16,14 @@ local copy. Deleting a list or removing a song never deletes music files.
 through off, repeat all and repeat one. Recommendations show other local
 tracks by the same artists. No listening history or YouTube cookies are used.
 
+## Export
+
+Open a playlist and choose **Export** to copy its downloaded songs, numbered in
+playlist order, with an `.m3u8` file into `Playlists/<name>` in your music folder
+(on a server, that is the server’s music folder). Missing songs are left out.
+Exporting again replaces that folder’s contents, so don’t keep other files there.
+These are real copies and don’t appear in the app’s library.
+
 ## Optional Spotify connection
 
 1. Open **Playlists**, choose **New playlist**, or open a playlist and choose

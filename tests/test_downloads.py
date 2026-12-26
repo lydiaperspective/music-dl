@@ -99,6 +99,25 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self.path("a"), f"Band/Record/02 - Song.{m.AUDIO_FORMAT}")
         self.assertFalse((self.music / "Band/Song").exists())
 
+    def test_export(self):
+        self.sync("a")
+        outside = self.music.parent / "secret.mp3"
+        outside.write_text("x")
+        item = p.get("a")
+        item["tracks"].append({"artist": "Nobody", "title": "Nothing", "path": "../secret.mp3"})
+        p.save("a", p.Playlist(**item))
+        result = m.export_playlist("a")
+        self.assertEqual((result["copied"], result["missing"]), (1, 1))
+        folder = self.music / "Playlists" / "A"
+        name = f"01 - Band - Song (feat. Guest).{m.AUDIO_FORMAT}"
+        self.assertIn(name, (folder / "A.m3u8").read_text().splitlines())
+        self.assertTrue((folder / name).is_file())
+        self.assertEqual(m.export_playlist("a")["folder"], "Playlists/A")
+        self.assertEqual([a["artist"] for a in m.library()], ["Band"])
+        self.assertEqual(len(m.local_tracks()), 1)
+        p.save("c", p.Playlist(title="A", tracks=[p.Track(title="Song", artist="Band")]))
+        self.assertEqual(m.export_playlist("c")["folder"], "Playlists/A (2)")
+
     def test_versions_stay_distinct(self):
         self.assertNotEqual(matching.norm("Song (Live)"), matching.norm("Song"))
         self.assertNotEqual(matching.norm("Song - Remix"), matching.norm("Song"))

@@ -169,7 +169,7 @@ const openLists = (() => {
     $("#plNotes").textContent = p.description;
     $("#syncNow").hidden = !p.spotify;
     $("#syncStatus").textContent = `${p.checked ? "Last checked " + new Date(p.checked*1000).toLocaleString() : p.sync ? "Checking Spotify…" : ""} ${p.error || ""}`;
-    $("#playAll").disabled = $("#shuffle").disabled = !playable.length;
+    $("#playAll").disabled = $("#shuffle").disabled = $("#exportList").disabled = !playable.length;
     $("#playAll").onclick = () => play(p, playable);
     $("#shuffle").onclick = () => {
       const order = playable.slice();
@@ -242,6 +242,18 @@ const openLists = (() => {
       watch();
     }, lists[selected]?.due ? 30000 : 3000);
   }
+
+  $("#exportList").onclick = async () => {
+    const button = $("#exportList");
+    button.disabled = true;
+    button.textContent = "Exporting…";
+    try {
+      const r = await api(endpoint + "/" + selected + "/export", {method:"POST"});
+      toast(`Exported ${r.copied} song${r.copied === 1 ? "" : "s"} to ${r.folder} in your music folder` +
+        (r.missing ? ` · ${r.missing} missing` : ""));
+    } catch (e) { report(e); }
+    finally { button.disabled = false; button.textContent = "Export"; }
+  };
 
   $("#syncNow").onclick = async () => {
     const button = $("#syncNow"), key = selected, p = lists[key];

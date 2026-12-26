@@ -42,6 +42,8 @@ if AUDIO_BITRATE and AUDIO_FORMAT == "opus":
     print("[config] AUDIO_BITRATE is ignored for opus (the stream is copied untouched); use mp3 or m4a", flush=True)
 COOKIES = CONFIG_DIR / "cookies.txt"
 INCOMING = MUSIC_DIR / ".incoming"
+EXPORTS = "Playlists"  # exported copies live here and are not part of the library
+EXPORT_MARK = ".music-dl-export"  # holds the playlist ID, so only our own folders are ever replaced
 
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 MUSIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -814,7 +816,8 @@ def lib_path(rel: str) -> Path:
 
 
 def subdirs(p: Path):
-    return sorted((d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".")), key=lambda d: d.name.lower())
+    return sorted((d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".")
+                   and not (p == MUSIC_DIR and d.name == EXPORTS)), key=lambda d: d.name.lower())
 
 
 def find_cover(d: Path):
@@ -904,6 +907,74 @@ def local_tracks():
 
 
 app.include_router(spotify_auth.router)
+
+# ---- export: a self-contained copy of one playlist
+export_lock = threading.Lock()
+
+
+def export_source(index, track):
+    """The library file for a playlist entry, or None. Stored paths come from clients, so check them."""
+    for rel in (track.get("path"), find_song(index, [track["artist"]], track["title"])):
+        if not rel:
+            continue
+        try:
+            f = lib_path(rel)
+        except HTTPException:
+            continue
+        if f.is_file() and f.suffix.lower() in AUDIO_TYPES:
+            return f
+    return None
+
+
+def export_folder(name, key):
+    """Playlists/<name>, numbered if that name belongs to something else."""
+    base = MUSIC_DIR / EXPORTS
+    for i in range(1, 100):
+        folder = base / (name if i == 1 else f"{name} ({i})")
+        if not folder.exists():
+            return folder
+        mark = folder / EXPORT_MARK
+        if not folder.is_symlink() and mark.is_file() and mark.read_text() == key:
+            return folder
+    raise HTTPException(409, "Too many folders already use this playlist name.")
+
+
+@app.post("/api/playlists/{key}/export")
+def export_playlist(key: str):
+    with export_lock:
+        item = playlists.get(key)
+        if not item:
+            raise HTTPException(404, "Playlist removed")
+        index = library_index()
+        found = [(t, export_source(index, t)) for t in item["tracks"]]
+        found = [(t, f) for t, f in found if f]
+        if not found:
+            raise HTTPException(422, "None of these songs are downloaded yet.")
+        name = sanitize(item["title"], "Playlist")[:60].strip(" .") or "Playlist"
+        INCOMING.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(dir=INCOMING))
+        try:
+            lines = ["#EXTM3U"]
+            width = max(2, len(str(len(found))))
+            for n, (t, source) in enumerate(found, 1):
+                label = " ".join(f"{t['artist']} - {t['title']}".split())
+                filename = f"{n:0{width}d} - {sanitize(label)[:70]}{source.suffix.lower()}"
+                shutil.copyfile(source, staging / filename)
+                lines += [f"#EXTINF:{track_info(source)['duration']},{label}", filename]
+            (staging / f"{name}.m3u8").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            (staging / EXPORT_MARK).write_text(key)
+            staging.chmod(0o755)
+            (MUSIC_DIR / EXPORTS).mkdir(exist_ok=True)
+            folder = export_folder(name, key)
+            if folder.exists():
+                shutil.rmtree(folder)
+            staging.rename(folder)
+        except OSError as e:
+            raise HTTPException(500, f"Export failed: {e.strerror or e}")
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        return {"folder": relative(folder), "copied": len(found), "missing": len(item["tracks"]) - len(found)}
+
 
 # Local track imports run independently of the album worker.
 track_queue = queue.Queue()
