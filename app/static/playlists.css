@@ -1,36 +1,40 @@
 main {min-width:0}
 #lists {padding-bottom:135px}
-#lists .controls {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
-#lists input:not([type=checkbox]), #lists select, #lists textarea {
-  min-width:0; max-width:100%; padding:10px; background:var(--panel2); color:inherit;
-  border:1px solid #414556;border-radius:9px;font:inherit
-}
-#lists select {flex:1}
-#lists .art {width:128px;height:128px;object-fit:cover;border-radius:12px;background:var(--panel2)}
-#lists .meta {flex:1;min-width:180px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-#lists #name {font-size:21px;font-weight:650}
-#lists details {background:var(--panel);padding:12px;border-radius:12px;margin:14px 0}
-#lists summary {cursor:pointer}
-#lists .row {display:flex;align-items:center;gap:6px;padding:9px 0;border-bottom:1px solid var(--panel2)}
-#lists .song {flex:1;min-width:0;overflow-wrap:anywhere;text-align:left;background:none;color:inherit;padding:0}
-#lists small {display:block;color:var(--muted);font-weight:400}
-#lists a {color:var(--accent)}
-#lists .missing {color:var(--warn)}
+.listBar {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.listBar input[type=search] {flex:1;min-width:180px;max-width:360px}
+#lists .card:focus-visible {outline:2px solid var(--accent)}
+.synced {color:var(--ok)}
+#listDlg h2, #listDlg .note, #listDlg .sub {overflow-wrap:anywhere}
+#listDlg .dhead > div {min-width:0;flex:1}
+#listDlg .actions {flex-wrap:wrap}
+#listDlg .note {margin:8px 0}
+#listDlg ol.tracks {max-height:none;overflow:visible;padding-bottom:12px}
+#listDlg ol.tracks li {align-items:center;cursor:default}
+#listDlg ol.tracks li[hidden] {display:none}
+#listDlg .n:empty {display:none}
+#listDlg .song {flex:1;min-width:0;overflow-wrap:anywhere;text-align:left;background:none;color:inherit;padding:0;font-weight:400}
+#listDlg .song small {display:block;color:var(--muted)}
+#listDlg .missing {color:var(--warn)}
+#listDlg h3 {margin:8px 20px;font-size:15px}
+#findSong {display:block;margin:0 20px 10px;width:calc(100% - 40px)}
+#playlistSettings {width:min(520px,94vw);overflow:auto}
+.listForm {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:20px}
+.listForm h2 {margin:0;font-size:20px}
+.listForm p {margin:-6px 0 0}
+.listForm label {display:grid;gap:6px;font-weight:600}
+.listForm label[for=hours] {display:block}
+.listForm input:not([type=checkbox]), .listForm textarea {min-width:0;width:100%;padding:10px;background:var(--panel2);color:inherit;border:1px solid #414556;border-radius:9px;font:inherit;font-weight:400}
+.listForm #hours {width:96px}
+.listForm .controls {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.listForm .art {width:96px;height:96px;object-fit:cover;border-radius:10px;background:var(--panel2)}
+.listForm .spacer {flex:1}
+.listForm a {color:var(--accent)}
+.listForm [hidden] {display:none !important}
+.listForm .syncSwitch {display:flex;align-items:center;gap:10px;cursor:pointer}
+.listForm .syncSwitch input {flex:none}
 #repeat.on {color:var(--ok)}
 @media(max-width:650px){#player {flex-wrap:wrap;gap:6px} #player .pctl button{padding:6px}}
-#lists details {padding:16px;border:1px solid #343847}
-#lists summary {font-size:16px;font-weight:650}
-#lists .syncState {display:inline-block;font-size:13px;margin-left:8px;color:#bec6d9;font-weight:500}
-#lists .syncState.active {color:#79e4a3}
-#lists #spotifyLink {display:block;width:100%;margin-top:6px}
-#lists label[for=spotifyLink] {display:block;margin-top:18px}
-#lists .syncSwitch {display:flex;align-items:center;gap:10px;margin-top:18px;cursor:pointer;font-weight:600}
 #syncCheck {appearance:none;cursor:pointer;width:42px;height:24px;border-radius:16px;margin:0;background:#60687c;padding:3px;flex:none}
 #syncCheck::before {content:"";display:block;background:white;width:18px;height:18px;border-radius:50%}
 #syncCheck:checked {background:#59d98b}
 #syncCheck:checked::before {transform:translateX(18px);background:#10291a}
-#lists .syncHint {font-size:14px;color:#bcc4d6;margin:6px 0 16px}
-#lists #hours {width:96px}
-#lists details small {color:#bcc4d6;font-size:14px}
-#lists .controls {row-gap:10px}
-#lists .row[hidden] {display:none}

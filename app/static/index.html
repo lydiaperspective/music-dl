@@ -113,7 +113,15 @@
       <div id="libStatus" class="empty"></div>
       <div id="libList"></div>
     </div>
-    <section id="lists" hidden></section>
+    <section id="lists" hidden>
+      <div class="listBar">
+        <input type="search" id="listFilter" placeholder="Filter playlists…" aria-label="Filter playlists">
+        <button id="newList">+ New playlist</button>
+        <button class="ghost" id="reload">Refresh</button>
+      </div>
+      <div id="listStatus" class="empty"></div>
+      <div class="grid" id="listGrid"></div>
+    </section>
   </main>
   <aside>
     <h2>Queue <button class="ghost small" id="clearBtn">Clear finished</button></h2>
@@ -175,6 +183,68 @@
   <ol class="tracks" id="lTracks"></ol>
 </dialog>
 
+<dialog id="listDlg" aria-labelledby="pTitleList">
+  <div class="dhead">
+    <img id="plCover" alt="Playlist cover">
+    <div>
+      <h2 id="pTitleList"></h2>
+      <div class="sub" id="plSub"></div>
+      <p class="note" id="plNotes"></p>
+      <div class="actions">
+        <button id="playAll">▶ Play</button>
+        <button class="ghost" id="shuffle">Shuffle</button>
+        <button class="ghost" id="syncNow">Sync now</button>
+        <button class="ghost" id="listMenu">⚙ Settings</button>
+        <button class="ghost" id="listClose">Close</button>
+      </div>
+      <p class="note" id="syncStatus" role="status"></p>
+      <button class="ghost small" id="missingOnly" hidden>Show missing</button>
+    </div>
+  </div>
+  <ol class="tracks" id="songs"></ol>
+  <div id="addArea">
+    <h3>Add from library</h3>
+    <input type="search" id="findSong" placeholder="Search tracks or artists">
+    <ol class="tracks" id="matches"></ol>
+  </div>
+  <div id="suggestArea">
+    <h3>Recommended from your library</h3>
+    <ol class="tracks" id="suggestions"></ol>
+  </div>
+</dialog>
+
+<dialog id="playlistSettings" aria-labelledby="listSettingsTitle">
+  <div class="listForm">
+    <h2 id="listSettingsTitle">Playlist settings</h2>
+    <label>Title <input id="name" maxlength="200"></label>
+    <label>Description <textarea id="notes" rows="2" maxlength="3000"></textarea></label>
+    <div class="controls">
+      <img class="art" id="formCover" alt="">
+      <button class="ghost small" id="photo">Change cover</button>
+      <input type="file" hidden id="photoFile" accept="image/png,image/jpeg,image/webp">
+    </div>
+    <label>Spotify playlist URL <input id="spotifyLink" placeholder="https://open.spotify.com/playlist/…"></label>
+    <label class="syncSwitch"><input type="checkbox" role="switch" id="syncCheck">Sync this playlist</label>
+    <p class="note">Follows Spotify’s tracks and order while Music DL is running, and downloads missing songs. Switch off to keep an editable local copy.</p>
+    <div class="controls">
+      <label for="hours">Check every</label>
+      <input id="hours" type="number" required min="0.25" max="8760" step="any">
+      <span class="note">hours (minimum 15 minutes)</span>
+    </div>
+    <div class="controls">
+      <a id="spotifyOpen" target="_blank" rel="noopener">Open in Spotify</a>
+      <button class="ghost small" id="reconnect">Reconnect Spotify</button>
+    </div>
+    <div class="controls">
+      <button id="saveSync">Save</button>
+      <button class="ghost" id="settingsClose">Cancel</button>
+      <span class="spacer"></span>
+      <button class="ghost small" id="copyList">Duplicate</button>
+      <button class="ghost small" id="deleteList">Delete</button>
+    </div>
+  </div>
+</dialog>
+
 <div id="player" hidden>
   <img id="pCover" alt="">
   <div class="pinfo"><div id="pTitle"></div><div id="pArtist"></div></div>
@@ -196,7 +266,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let toastTimer;
 function toast(msg, err=false) {
-  const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
+  const t = $("#toast"); ([...document.querySelectorAll("dialog[open]")].pop() || document.body).append(t); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "toast", 3500);
 }
 async function api(path, opts={}) {

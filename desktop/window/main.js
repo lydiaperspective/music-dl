@@ -96,20 +96,21 @@ app.whenReady().then(async () => {
       throw Error("Missing desktop UI");
     await win.webContents.executeJavaScript('document.querySelector("[data-tab=lists]").click()');
     for (let i=0; i<60; i++) {
-      if (await win.webContents.executeJavaScript('!!document.querySelector("#syncCheck")')) break;
+      if (await win.webContents.executeJavaScript('document.querySelector("#listStatus").textContent !== ""')) break;
       await new Promise(resolve => setTimeout(resolve,100));
     }
-    if (!await win.webContents.executeJavaScript('document.querySelector("#hours").value==="5" && !document.querySelector("#browserOpen")'))
+    await win.webContents.executeJavaScript('document.querySelector("#newList").click()');
+    if (!await win.webContents.executeJavaScript('document.querySelector("#playlistSettings").open && document.querySelector("#hours").value==="5" && !document.querySelector("#browserOpen")'))
       throw Error("Unexpected desktop playlist or browser controls");
     const readable = await win.webContents.executeJavaScript(`(() => {
-      document.querySelector("#playlistSettings").open = true;
-      return ["#spotifyLink","#syncCheck","#hours","#saveSync","#pickList"].every(selector => {
+      return ["#spotifyLink","#syncCheck","#hours","#saveSync","#name"].every(selector => {
         const field = document.querySelector(selector);
         const row = field.closest(".controls") || field.parentElement;
         return field.offsetHeight >= 20 && row.clientHeight >= field.offsetHeight;
       });
     })()`);
     if (!readable) throw Error("Playlist controls clipped");
+    await win.webContents.executeJavaScript('document.querySelector("#settingsClose").click()');
     await win.webContents.executeJavaScript('document.querySelector("#desktopSettings").click()');
     for (let i=0; i<50; i++) {
       if (await win.webContents.executeJavaScript('document.querySelectorAll("#accounts .signIn").length===2')) break;

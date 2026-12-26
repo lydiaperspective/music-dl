@@ -6,8 +6,9 @@ Keep the config folder persistent. Use one app process per config folder.
 The app has no user authentication. Keep it on a trusted private network and
 protect the config folder, which contains credentials and private playlist data.
 
-In **Playlists**, choose **New**, edit the title and description, optionally
-choose a photo and click **Save details**. Search your local library by track
+**Playlists** shows your lists as cards, like the library. Choose **New playlist**,
+enter a title and description, optionally choose a photo and click **Save**.
+Open a playlist and choose **Settings** to change these later. Search your local library by track
 or artist. Use the arrows to move tracks. Duplicate creates an independent
 local copy. Deleting a list or removing a song never deletes music files.
 
@@ -17,8 +18,8 @@ tracks by the same artists. No listening history or YouTube cookies are used.
 
 ## Optional Spotify connection
 
-1. Open **Playlists**, choose **New** or an existing playlist and expand
-   **Playlist settings**. Paste a Spotify playlist link and turn on **Sync this playlist**.
+1. Open **Playlists**, choose **New playlist**, or open a playlist and choose
+   **Settings**. Paste a Spotify playlist link and turn on **Sync this playlist**.
    This replaces playlist membership and order. Duplicate first to keep a copy.
 2. On first use, create a Web API app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
    Register the exact HTTPS redirect URI displayed in Music DL. See
@@ -30,13 +31,13 @@ tracks by the same artists. No listening history or YouTube cookies are used.
    Spotify** if the account authorization expires. Development mode can require
    Premium and restrict access to your own or collaborative playlists.
 4. Each list defaults to five hours. Change **Check every** and press Enter
-   or click **Save settings**. You can save the URL and schedule with sync off. Use decimal hours from
+   or click **Save**. You can save the URL and schedule with sync off. Use decimal hours from
    0.25 to 8760. Turn off **Sync this playlist** to keep a local editable copy.
 
 Checks only run while Music DL is open or the container is running.
 Overdue checks resume at startup. The app checks snapshot IDs before fetching
 pages, respects rate-limit cooldowns and preserves the prior list on errors.
-After saving a Spotify URL, use **Sync now** beside Shuffle to check that
+After saving a Spotify URL, open the playlist and use **Sync now** to check that
 playlist immediately. A manual check works with automatic sync off and
 leaves it off. Confirm before replacing manually arranged tracks. When
 automatic sync is enabled, the next check is scheduled from this one.
