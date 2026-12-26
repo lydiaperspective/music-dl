@@ -268,7 +268,7 @@ async function addQueue(id, btn) {
 const statusText = j => j.kind === "track" ?
   ({queued:"Track queued",running:"Importing track…",done:"Track imported",cancelled:"Cancelled",failed:"Import failed"}[j.status]) :
   ({queued:"Queued", running:`Downloading ${j.done}/${j.total}${j.current ? " — " + j.current : ""}`,
-  done:`Done (${j.total} tracks)`, cancelled:"Cancelled", failed:"Failed"}[j.status] || j.status);
+  done:`Done (${j.total} track${j.total === 1 ? "" : "s"})`, cancelled:"Cancelled", failed:"Failed"}[j.status] || j.status);
 async function refreshQueue() {
   try {
     const jobs = await api("/api/queue");

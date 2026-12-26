@@ -13,6 +13,8 @@ from urllib.request import Request, urlopen
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from . import matching
+
 router = APIRouter(prefix="/api/playlists")
 root = Path(os.getenv("CONFIG_DIR", "/config"))
 store = root / "playlists.json"
@@ -21,6 +23,7 @@ lock = threading.Lock()
 wake = threading.Event()
 interval = 5 * 3600
 auth_lock = threading.Lock()
+on_synced = None  # set by the app: downloads whatever a checked playlist is missing
 
 
 def write(path, data):
@@ -33,10 +36,62 @@ def read():
     return json.loads(store.read_text()) if store.exists() else {"lists": {}}
 
 
+def get(key):
+    with lock:
+        return read()["lists"].get(key)
+
+
+def known_files():
+    """Spotify song -> library file, for songs whose local tags are spelled differently."""
+    path = store.with_name("track-files.json")
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def remember(song, rel):
+    with lock:
+        write(store.with_name("track-files.json"), {**known_files(), song: rel})
+
+
+def link(key, files):
+    """Point playlist entries at library files. files maps matching.key() to a relative path."""
+    if not files:
+        return
+    with lock:
+        state = read()
+        item = state["lists"].get(key)
+        if not item:
+            return
+        changed = False
+        for t in item["tracks"]:
+            rel = files.get(matching.key(t["artist"], t["title"]))
+            if rel and t.get("path") != rel:
+                t["path"], changed = rel, True
+        if changed:
+            item["revision"] += 1
+            write(store, state)
+
+
+def repoint(old, new):
+    """Follow a file that moved into its album folder."""
+    with lock:
+        state = read()
+        for item in state["lists"].values():
+            hits = [t for t in item["tracks"] if t.get("path") == old]
+            for t in hits:
+                t["path"] = new
+            if hits:
+                item["revision"] += 1
+        write(store, state)
+        files = known_files()
+        write(store.with_name("track-files.json"), {k: new if v == old else v for k, v in files.items()})
+
+
 class Track(BaseModel):
     title: str
     artist: str
     path: str = ""
+    album: str = ""
+    duration: float = 0
 
 
 class Playlist(BaseModel):
@@ -126,7 +181,9 @@ def fetch(item):
         for entry in page["items"]:
             song = entry.get("item") or entry.get("track")
             if song and song.get("type") == "track":
-                tracks.append(dict(title=song["name"], artist=song["artists"][0]["name"], path=""))
+                tracks.append(dict(title=song["name"], artist=song["artists"][0]["name"], path="",
+                                   album=(song.get("album") or {}).get("name", ""),
+                                   duration=(song.get("duration_ms") or 0) / 1000))
         offset += len(page["items"])
         if offset == page["total"]:
             break
@@ -206,6 +263,13 @@ def synchronize(key, item):
         if blocked:
             state["blocked"] = blocked
         write(store, state)
+    if applied and not change.get("error") and on_synced:
+        try:
+            on_synced(key)
+            current = get(key)
+        except Exception:
+            import logging
+            logging.exception("Could not queue playlist downloads")
     return current if applied else None
 
 

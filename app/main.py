@@ -27,6 +27,8 @@ from mutagen.oggopus import OggOpus
 from pydantic import BaseModel
 from ytmusicapi import YTMusic
 
+from . import matching, playlists, spotify_auth
+
 MUSIC_DIR = Path(os.environ.get("MUSIC_DIR", "/music"))
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
 AUDIO_FORMAT = os.environ.get("AUDIO_FORMAT", "opus").lower()
@@ -206,65 +208,260 @@ lock = threading.Lock()
 work_q: "queue.Queue[str]" = queue.Queue()
 
 
-def run_job(job):
-    album = job["_album"]
-    job["status"] = "running"
-    album_dir = MUSIC_DIR / sanitize(album["artist"], "Unknown Artist") / sanitize(album["title"], "Unknown Album")
-    album_dir.mkdir(parents=True, exist_ok=True)
+def album_folder(album):
+    return MUSIC_DIR / sanitize(album["artist"], "Unknown Artist") / sanitize(album["title"], "Unknown Album")
+
+
+def track_stem(t):
+    return f"{t['n']:02d} - {sanitize(t['title'], 'Track')}"
+
+
+def existing_file(folder: Path, stem: str):
+    """The track in this folder in any audio format, so changing AUDIO_FORMAT never duplicates it."""
+    return next((folder / (stem + ext) for ext in AUDIO_TYPES if (folder / (stem + ext)).is_file()), None)
+
+
+def album_cover(album, job):
+    """Fetch the album art and save it beside the tracks. Failing is not fatal."""
+    if not album.get("cover"):
+        return None
+    try:
+        cover = fetch_bytes(album["cover"])
+        ext = "png" if image_mime(cover) == "image/png" else "jpg"
+        target = album_folder(album) / f"cover.{ext}"
+        if not target.exists():
+            target.write_bytes(cover)
+        return cover
+    except Exception as e:
+        job["errors"].append(f"cover art: {friendly_error(e)}")
+        return None
+
+
+def track_meta(album, t):
+    return {
+        "title": t["title"],
+        "artist": ", ".join(t["artists"]) or album["artist"],
+        "album_artist": album["artist"],
+        "album": album["title"],
+        "n": t["n"],
+        "total": len(album["tracks"]),
+        "year": album.get("year"),
+    }
+
+
+def save_track(album, t, tmp, cookie_copy, cover) -> Path:
+    """Download one album track into its album folder. Shared by album and playlist jobs."""
+    final = album_folder(album) / f"{track_stem(t)}.{AUDIO_FORMAT}"
+    src = download_track(t["videoId"], tmp, cookie_copy)
+    tag_file(src, track_meta(album, t), cover)
+    shutil.move(str(src), final)
+    return final
+
+
+# ---- one library index, so a song is only ever stored once
+def relative(path: Path) -> str:
+    return path.relative_to(MUSIC_DIR).as_posix()
+
+
+def library_index() -> dict:
+    index = {}
+    for t in local_tracks():
+        path = MUSIC_DIR / t["path"]
+        for artist in matching.artist_names(t["artist"], path.parent.parent.name):
+            index.setdefault(matching.key(artist, t["title"]), t["path"])
+    return index
+
+
+def find_song(index, artists, title):
+    """Path of a library file matching any of the artists, checking the remembered downloads first."""
+    known = playlists.known_files()
+    keys = [matching.key(a, title) for a in artists if a]
+    for source in (known, index):
+        for k in keys:
+            if k in source and (MUSIC_DIR / source[k]).is_file():
+                return source[k]
+    return None
+
+
+def adopt_single(album, t, index, cover):
+    """If this album track is only saved as a single or import, move it into the album."""
+    rel = find_song(index, t["artists"] + [album["artist"]], t["title"])
+    if not rel or len(album["tracks"]) < 2:
+        return False
+    old = MUSIC_DIR / rel
+    if old.parent == album_folder(album) or old.suffix not in (".opus", ".mp3", ".m4a"):
+        return False
+    tags = MutagenFile(old, easy=True)
+    info = (tags.tags or {}) if tags else {}
+    total = (info.get("tracktotal") or [""])[0] or (info.get("tracknumber") or [""])[0].partition("/")[2]
+    single = old.parent.name == "Playlist imports" or total == "1"
+    if not single:
+        return False  # it belongs to another multi-track release; leave that one intact
+    new = album_folder(album) / (track_stem(t) + old.suffix)
+    tag_file(old, track_meta(album, t), cover)
+    shutil.move(str(old), new)
+    playlists.repoint(rel, relative(new))
+    for k, v in list(index.items()):
+        if v == rel:
+            index[k] = relative(new)
+    if not any(f.suffix.lower() in AUDIO_TYPES for f in old.parent.iterdir()):
+        for name in COVER_NAMES:
+            (old.parent / name).unlink(missing_ok=True)
+        try:
+            old.parent.rmdir()
+        except OSError:
+            pass
+    return True
+
+
+def workspace():
     INCOMING.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=INCOMING))
     cookie_copy = None
-    try:
-        cover = None
-        if album.get("cover"):
-            try:
-                cover = fetch_bytes(album["cover"])
-                ext = "png" if image_mime(cover) == "image/png" else "jpg"
-                target = album_dir / f"cover.{ext}"
-                if not target.exists():
-                    target.write_bytes(cover)
-            except Exception as e:  # cover is nice-to-have
-                job["errors"].append(f"cover art: {friendly_error(e)}")
-        if COOKIES.exists():
-            cookie_copy = tmp / "cookies.txt"
-            shutil.copy(COOKIES, cookie_copy)
+    if COOKIES.exists():
+        cookie_copy = tmp / "cookies.txt"
+        shutil.copy(COOKIES, cookie_copy)
+    return tmp, cookie_copy
 
-        total = len(album["tracks"])
+
+def run_job(job):
+    album = job["_album"]
+    job["status"] = "running"
+    album_dir = album_folder(album)
+    album_dir.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        tmp, cookie_copy = workspace()
+        cover = album_cover(album, job)
+        index = library_index()
         for t in album["tracks"]:
             if job["_cancel"]:
                 job["status"] = "cancelled"
                 return
             job["current"] = t["title"]
-            final = album_dir / f"{t['n']:02d} - {sanitize(t['title'], 'Track')}.{AUDIO_FORMAT}"
-            if not t["available"]:
-                job["errors"].append(f"{t['title']}: unavailable")
-            elif final.exists():
-                pass
-            else:
-                try:
-                    src = download_track(t["videoId"], tmp, cookie_copy)
-                    tag_file(
-                        src,
-                        {
-                            "title": t["title"],
-                            "artist": ", ".join(t["artists"]) or album["artist"],
-                            "album_artist": album["artist"],
-                            "album": album["title"],
-                            "n": t["n"],
-                            "total": total,
-                            "year": album.get("year"),
-                        },
-                        cover,
-                    )
-                    shutil.move(str(src), final)
-                except Exception as e:
-                    job["errors"].append(f"{t['title']}: {friendly_error(e)}")
+            try:
+                if existing_file(album_dir, track_stem(t)) or adopt_single(album, t, index, cover):
+                    pass
+                elif not t["available"]:
+                    job["errors"].append(f"{t['title']}: unavailable")
+                else:
+                    save_track(album, t, tmp, cookie_copy, cover)
+            except Exception as e:
+                job["errors"].append(f"{t['title']}: {friendly_error(e)}")
             job["done"] += 1
         job["current"] = None
         job["status"] = "done"
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
         job["finished"] = time.time()
+
+
+# ---- playlist tracks: find the song's album, then download just that song into it
+def locate_track(wanted, albums: dict):
+    """Return (album, track) on YouTube Music, preferring full albums over singles and EPs."""
+    title, artist = matching.norm(wanted["title"]), matching.norm(wanted["artist"])
+    results = ytm.search(f"{wanted['artist']} {wanted['title']}", filter="songs", limit=20)
+    best, tried = None, set()
+    for r in results:
+        browse_id = (r.get("album") or {}).get("id")
+        if not browse_id or browse_id in tried:
+            continue
+        if matching.norm(r.get("title")) != title or artist not in matching.artist_names(*names(r.get("artists"))):
+            continue
+        length = r.get("duration_seconds")
+        if wanted.get("duration") and length and abs(length - wanted["duration"]) > 7:
+            continue
+        tried.add(browse_id)
+        if browse_id not in albums:
+            albums[browse_id] = normalize_album(ytm.get_album(browse_id), browse_id)
+        album = albums[browse_id]
+        track = next((t for t in album["tracks"] if t["available"] and matching.norm(t["title"]) == title), None)
+        if track:
+            rank = (album.get("type") == "Album",
+                    matching.norm(album["title"]) == matching.norm(wanted.get("album")))
+            if best is None or rank > best[0]:
+                best = (rank, album, track)
+        if (best and all(best[0])) or len(tried) >= 4:
+            break
+    return (best[1], best[2]) if best else None
+
+
+def missing_tracks(key):
+    """Link playlist entries to files already in the library and return the rest."""
+    item = playlists.get(key)
+    if not item:
+        return []
+    index = library_index()
+    found, missing = {}, {}
+    for t in item["tracks"]:
+        if t.get("path") and (MUSIC_DIR / t["path"]).is_file():
+            continue
+        rel = find_song(index, [t["artist"]], t["title"])
+        if rel:
+            found[matching.key(t["artist"], t["title"])] = rel
+        else:
+            missing[matching.key(t["artist"], t["title"])] = t
+    playlists.link(key, found)
+    return list(missing.values())
+
+
+def run_playlist_job(job):
+    job["status"] = "running"
+    tmp = None
+    try:
+        wanted = missing_tracks(job["_key"])
+        job["total"], job["done"] = len(wanted), 0
+        tmp, cookie_copy = workspace()
+        index, albums = library_index(), {}
+        for w in wanted:
+            if job["_cancel"]:
+                job["status"] = "cancelled"
+                return
+            job["current"] = w["title"]
+            try:
+                located = locate_track(w, albums)
+                if not located:
+                    job["errors"].append(f"{w['artist']} - {w['title']}: no matching album track found")
+                else:
+                    album, t = located
+                    folder = album_folder(album)
+                    existing = existing_file(folder, track_stem(t))
+                    rel = relative(existing) if existing else find_song(index, t["artists"] + [album["artist"]], t["title"])
+                    if not rel:
+                        folder.mkdir(parents=True, exist_ok=True)
+                        rel = relative(save_track(album, t, tmp, cookie_copy, album_cover(album, job)))
+                        for a in matching.artist_names(*t["artists"], album["artist"]):
+                            index.setdefault(matching.key(a, t["title"]), rel)
+                    k = matching.key(w["artist"], w["title"])
+                    playlists.remember(k, rel)
+                    playlists.link(job["_key"], {k: rel})
+            except Exception as e:
+                job["errors"].append(f"{w['title']}: {friendly_error(e)}")
+            job["done"] += 1
+        job["current"] = None
+        job["status"] = "done"
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+        job["finished"] = time.time()
+
+
+def queue_playlist(key):
+    """Called after every successful Spotify check."""
+    wanted = missing_tracks(key)
+    item = playlists.get(key)
+    if not wanted or not item:
+        return
+    with lock:
+        if any(j.get("_key") == key and j["status"] in ("queued", "running") for j in jobs.values()):
+            return
+        jid = uuid.uuid4().hex[:10]
+        jobs[jid] = dict(id=jid, kind="playlist", browseId=None, title=item["title"], artist="Playlist sync",
+                         preview=None, status="queued", total=len(wanted), done=0, current=None, errors=[],
+                         created=time.time(), finished=None, _key=key, _cancel=False)
+        job_order.append(jid)
+    work_q.put(jid)
 
 
 def worker():
@@ -275,7 +472,7 @@ def worker():
             continue
         try:
             with job_lock:  # an yt-dlp update waits for this to finish
-                run_job(job)
+                (run_playlist_job if job.get("kind") == "playlist" else run_job)(job)
         except Exception as e:
             job["status"] = "failed"
             job["errors"].append(friendly_error(e))
@@ -706,7 +903,6 @@ def local_tracks():
     return tracks
 
 
-from . import playlists, spotify_auth
 app.include_router(spotify_auth.router)
 
 # Local track imports run independently of the album worker.
@@ -808,6 +1004,7 @@ threading.Thread(target=track_worker, daemon=True).start()
 
 
 app.include_router(playlists.router)
+playlists.on_synced = queue_playlist
 threading.Thread(target=playlists.run, daemon=True).start()
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

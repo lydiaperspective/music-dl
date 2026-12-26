@@ -19,7 +19,14 @@ const openLists = (() => {
 
   const imports = new Map();
   let refreshTracks;
+  const synced = new Map();
   window.addEventListener("queueUpdate", event => {
+    for (const job of event.detail.filter(j=>j.kind==="playlist")) {
+      const before = synced.get(job.id), now = job.status+job.done;
+      synced.set(job.id, now);
+      // Show downloaded songs, unless that would overwrite something being typed.
+      if (before && before!==now && !view.hidden && !view.contains(document.activeElement)) load();
+    }
     for (const [id,button] of imports) {
       const job = event.detail.find(j=>j.id===id);
       if (job && ["queued","running"].includes(job.status)) continue;

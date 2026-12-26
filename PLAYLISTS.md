@@ -48,9 +48,18 @@ Spotify is the source for track membership and order. The playlist title,
 description and cover are yours to edit locally. The app matches titles and
 primary artists against local library tags, ignoring case. Different versions
 can match, and inconsistent tags can cause misses. Missing songs are labeled
-and skipped during playback. Add your own files under Music/Artist/Album and
-refresh to match again. No audio is retrieved from Spotify. Podcasts and
-unavailable entries are skipped.
+and skipped during playback. No audio is retrieved from Spotify.
+Podcasts and unavailable entries are skipped.
+
+## Downloading missing songs
+
+After each successful Spotify check, including **Sync now**, missing songs are
+queued as one **Playlist sync** job. Each is found on YouTube Music and saved
+on its own to `Artist/Album/NN - Title`, the same place a full album request
+uses. Full albums are preferred over singles. Songs already in the library are
+reused. Requesting the album later only downloads the remaining tracks, and
+moves in a copy saved as a single or playlist import. Songs that fail, or that
+you cancel, are tried again at the next check.
 
 ## Settings → Connected accounts
 
