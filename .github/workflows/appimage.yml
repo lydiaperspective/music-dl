@@ -16,8 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth desktop-file-utils libgtk-3-0t64 libnss3 libasound2t64
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth desktop-file-utils libgtk-3-0t64 libnss3 libasound2t64 ffmpeg
       - run: uv run --no-project --python 3.12 --with fastapi python -m unittest discover -s tests
+      - run: PYTHONPATH=. uv run --no-project --python 3.12 --with-requirements requirements.txt python tests/track_import_check.py
       - run: bash desktop/build.sh
       - name: Verify packaged launcher and local API
         run: |

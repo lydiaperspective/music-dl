@@ -78,3 +78,16 @@ Music DL requests fresh access tokens as needed. A revoked or expired grant
 requires reconnecting. Use provider account permissions to revoke access.
 Google OAuth does not provide YouTube browser cookies or authenticate the
 downloader. Cookie management remains separate.
+
+## Queue one local track
+
+In **Playlists**, click **Show missing** and choose **Queue file** on a
+track. Pick an MP3, M4A, FLAC, Ogg Vorbis or Opus file up to 512 MB. In
+Podman the browser uploads the file to the server. Each track has its own
+entry in Queue and can be cancelled independently. Track imports run
+separately from whole albums. Keep the app running until imports finish.
+
+Music DL copies the file to the artist’s **Playlist imports** folder, sets
+the copy’s artist and title from the playlist, and leaves the original
+untouched. A matching import with the same artist and title is reused.
+The track becomes playable without changing Spotify’s track order.

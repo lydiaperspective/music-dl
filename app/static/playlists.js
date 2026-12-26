@@ -17,6 +17,54 @@ const openLists = (() => {
   const id = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   const blank = () => ({title:"New playlist", description:"", tracks:[], cover:"", spotify:"", sync:false});
 
+  const imports = new Map();
+  let refreshTracks;
+  window.addEventListener("queueUpdate", event => {
+    for (const [id,button] of imports) {
+      const job = event.detail.find(j=>j.id===id);
+      if (job && ["queued","running"].includes(job.status)) continue;
+      imports.delete(id);
+      button.disabled=false;
+      button.textContent="Queue file";
+      if (job?.status==="done") {
+        const track = {artist:job.artist,title:job.title,path:job.path,album:"Playlist imports"};
+        if (!byPath.has(track.path)) catalog.push(track);
+        byName.set(match(track),track);
+        byPath.set(track.path,track);
+        refreshTracks?.();
+        toast("Imported "+track.title);
+      } else if (job?.status==="failed") {
+        toast(job.errors[0] || "Track import failed",true);
+      }
+    }
+  });
+
+  function chooseTrack(key,revision,index,button) {
+    const input = document.createElement("input");
+    input.type="file";
+    input.accept=".mp3,.m4a,.flac,.ogg,.opus";
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return;
+      button.disabled=true;
+      button.textContent="Uploading…";
+      try {
+        const body = new FormData();
+        body.append("file",file);
+        const params = new URLSearchParams({key,revision,index});
+        const job = await api("/api/queue/track?"+params,{method:"POST",body});
+        imports.set(job.id,button);
+        button.textContent="Queued";
+        refreshQueue();
+      } catch(e) {
+        button.disabled=false;
+        button.textContent="Queue file";
+        report(e);
+      }
+    };
+    input.click();
+  }
+
   async function load() {
     try {
       const [data, tracks] = await Promise.all([api(endpoint), api("/api/local-tracks")]);
@@ -234,29 +282,10 @@ const openLists = (() => {
       };
       setTimeout(update, p.due ? 30000 : 2000);
     }
-    const local = p.tracks.map(resolve);
-    const playable = local.filter(Boolean);
-    $("#count").textContent = p.tracks.length+" tracks · "+(local.length-playable.length)+" missing";
-    $("#missingOnly").hidden = playable.length===local.length;
-    $("#missingOnly").onclick = event => {
-      const missing = event.target.textContent==="Show missing";
-      event.target.textContent=missing?"Show all":"Show missing";
-      [...$("#songs").children].forEach((row,i) => {row.hidden=missing && !!local[i];});
-    };
-    $("#playAll").disabled = $("#shuffle").disabled = !playable.length;
     function play(tracks, start=0) {
       playlist = tracks.map(t => ({...t, cover:p.cover || (t.hasCover ? coverUrl(t.path.split("/")[0],t.album) : "")}));
       playAt(start);
     }
-    $("#playAll").onclick = () => play(playable);
-    $("#shuffle").onclick = () => {
-      const order = playable.slice();
-      for (let i=order.length-1;i>0;i--) {
-        const j=Math.floor(Math.random()*(i+1));
-        [order[i],order[j]]=[order[j],order[i]];
-      }
-      play(order);
-    };
     function row(target,t,action,missing=false) {
       const div = document.createElement("div");
       div.className="row";
@@ -273,19 +302,47 @@ const openLists = (() => {
         div.append(button);
       };
     }
-    p.tracks.forEach((t,i) => {
-      const button = row("#songs",t,()=>play(playable,local.slice(0,i).filter(Boolean).length),!local[i]);
-      if (p.sync) return;
-      function move(to) {
-        const tracks = p.tracks.slice();
-        tracks.splice(i,1);
-        if (to !== null) tracks.splice(to,0,t);
-        save({...details(), tracks});
-      }
-      if (i) button("↑","Move up",()=>move(i-1));
-      if (i+1<p.tracks.length) button("↓","Move down",()=>move(i+1));
-      button("×","Remove",()=>move(null));
-    });
+    refreshTracks = () => {
+      const filtered = $("#missingOnly").textContent==="Show all";
+      $("#missingOnly").textContent="Show missing";
+      $("#songs").replaceChildren();
+      const local = p.tracks.map(resolve);
+      const playable = local.filter(Boolean);
+      $("#count").textContent = p.tracks.length+" tracks · "+(local.length-playable.length)+" missing";
+      $("#missingOnly").hidden = playable.length===local.length;
+      $("#missingOnly").onclick = event => {
+        const missing = event.target.textContent==="Show missing";
+        event.target.textContent=missing?"Show all":"Show missing";
+        [...$("#songs").children].forEach((row,i) => {row.hidden=missing && !!local[i];});
+      };
+      $("#playAll").disabled = $("#shuffle").disabled = !playable.length;
+      $("#playAll").onclick = () => play(playable);
+      $("#shuffle").onclick = () => {
+        const order = playable.slice();
+        for (let i=order.length-1;i>0;i--) {
+          const j=Math.floor(Math.random()*(i+1));
+          [order[i],order[j]]=[order[j],order[i]];
+        }
+        play(order);
+      };
+      p.tracks.forEach((t,i) => {
+        const button = row("#songs",t,()=>play(playable,local.slice(0,i).filter(Boolean).length),!local[i]);
+        if (!local[i]) button("Queue file","Import one audio file from your device",
+          event=>chooseTrack(selected,p.revision,i,event.currentTarget));
+        if (p.sync) return;
+        function move(to) {
+          const tracks = p.tracks.slice();
+          tracks.splice(i,1);
+          if (to !== null) tracks.splice(to,0,t);
+          save({...details(), tracks});
+        }
+        if (i) button("↑","Move up",()=>move(i-1));
+        if (i+1<p.tracks.length) button("↓","Move down",()=>move(i+1));
+        button("×","Remove",()=>move(null));
+      });
+      if (filtered && playable.length!==local.length) $("#missingOnly").click();
+    };
+    refreshTracks();
     function offer(target,t) {
       const button = row(target,t,()=>play([t]));
       if (!p.sync) button("+ Add","Add track",()=>save({...details(),tracks:[...p.tracks,t]}));

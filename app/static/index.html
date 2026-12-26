@@ -265,11 +265,14 @@ async function addQueue(id, btn) {
   catch (err) { toast(err.message, true); }
   finally { if (btn) btn.disabled = false; }
 }
-const statusText = j => ({queued:"Queued", running:`Downloading ${j.done}/${j.total}${j.current ? " — " + j.current : ""}`,
+const statusText = j => j.kind === "track" ?
+  ({queued:"Track queued",running:"Importing track…",done:"Track imported",cancelled:"Cancelled",failed:"Import failed"}[j.status]) :
+  ({queued:"Queued", running:`Downloading ${j.done}/${j.total}${j.current ? " — " + j.current : ""}`,
   done:`Done (${j.total} tracks)`, cancelled:"Cancelled", failed:"Failed"}[j.status] || j.status);
 async function refreshQueue() {
   try {
     const jobs = await api("/api/queue");
+    window.dispatchEvent(new CustomEvent("queueUpdate",{detail:jobs}));
     $("#queue").innerHTML = jobs.length ? jobs.slice().reverse().map(j => {
       const pct = j.total ? Math.round(100 * j.done / j.total) : 0;
       return `<div class="job">
