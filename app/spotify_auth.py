@@ -6,6 +6,7 @@ import re
 import secrets
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
@@ -20,6 +21,28 @@ pending = {}
 guard = threading.Lock()
 youtube = playlists.root / "youtube.json"
 google_token = "https://oauth2.googleapis.com/token"
+
+
+def google_error_detail(error):
+    try:
+        payload = json.loads(error.read().decode("utf-8"))
+    except (AttributeError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return f"Google returned HTTP {error.code}."
+    if not isinstance(payload, dict):
+        return f"Google returned HTTP {error.code}."
+    detail = payload.get("error")
+    if isinstance(detail, dict):
+        reasons = [
+            item["reason"] for item in detail.get("errors", [])
+            if isinstance(item, dict) and item.get("reason")
+        ]
+        message = detail.get("message", "")
+        parts = [", ".join(reasons), message]
+        return ": ".join(part for part in parts if part)[:500] or f"Google returned HTTP {error.code}."
+    if isinstance(detail, str):
+        description = payload.get("error_description", "")
+        return ": ".join(part for part in (detail, description) if part)[:500]
+    return f"Google returned HTTP {error.code}."
 
 
 @router.get("/accounts")
@@ -41,8 +64,15 @@ def channel():
         with urlopen(request, timeout=20) as response:
             items = json.load(response).get("items", [])
         return {"title": items[0]["snippet"]["title"] if items else "No channel on this account"}
-    except Exception:
-        raise HTTPException(502, "Cannot verify YouTube. Check the connection and API setup or sign in again.") from None
+    except HTTPError as exc:
+        detail = google_error_detail(exc)
+        print(f"[youtube] verification failed: HTTP {exc.code}: {detail}", flush=True)
+        raise HTTPException(502, f"YouTube verification failed: {detail}") from None
+    except Exception as exc:
+        print(f"[youtube] verification failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(
+            502, f"Cannot verify YouTube ({type(exc).__name__}). Check connection, API setup, or sign in again."
+        ) from None
 
 
 

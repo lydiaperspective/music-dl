@@ -21,6 +21,7 @@
   button:disabled { opacity:.5; cursor:default; }
   .badge { font-size:13px; padding:6px 10px; border-radius:999px; background:var(--panel2); color:var(--muted); cursor:pointer; border:1px solid transparent; }
   .badge.ok { color:var(--ok); }
+  #cookieDlg[open] { display:block; position:fixed; inset:50% auto auto 50%; transform:translate(-50%,-50%); margin:0; }
   .layout { display:grid; grid-template-columns: 1fr 340px; gap:20px; padding:20px; max-width:1300px; margin:0 auto; }
   @media (max-width:900px){ .layout { grid-template-columns:1fr; } }
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; }
@@ -367,16 +368,25 @@ refreshQueue();
 
 // ---------- cookies
 async function refreshCookies() {
-  const c = await api("/api/cookies"); const b = $("#cookieBadge");
-  if (c.present) {
-    b.textContent = `cookies: loaded (${c.youtube_cookies})`; b.className = "badge ok";
-    $("#cookieInfo").textContent = `Current file: ${c.youtube_cookies} YouTube cookies, uploaded ${new Date(c.modified*1000).toLocaleString()}.`;
-  } else {
-    b.textContent = "cookies: none"; b.className = "badge";
-    $("#cookieInfo").textContent = "No cookies uploaded yet.";
+  const b = $("#cookieBadge");
+  try {
+    const c = await api("/api/cookies");
+    if (c.present) {
+      b.textContent = `cookies: loaded (${c.youtube_cookies})`; b.className = "badge ok";
+      $("#cookieInfo").textContent = `Current file: ${c.youtube_cookies} YouTube cookies, uploaded ${new Date(c.modified*1000).toLocaleString()}.`;
+    } else {
+      b.textContent = "cookies: none"; b.className = "badge";
+      $("#cookieInfo").textContent = "No cookies uploaded yet.";
+    }
+  } catch (err) {
+    $("#cookieInfo").textContent = `Could not load cookie status: ${err.message}`;
   }
 }
-$("#cookieBadge").onclick = () => { refreshCookies(); $("#cookieDlg").showModal(); };
+$("#cookieBadge").onclick = () => {
+  const dialog = $("#cookieDlg");
+  if (!dialog.open) dialog.showModal();
+  refreshCookies();
+};
 $("#cookieClose").onclick = () => $("#cookieDlg").close();
 $("#cookieUpload").onclick = async () => {
   const f = $("#cookieFile").files[0]; if (!f) return toast("Choose a cookies.txt first", true);
