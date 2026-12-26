@@ -1,7 +1,7 @@
 # Music DL for Linux x86-64
 
-Download and unzip the **MusicDL-x86_64** artifact from a successful
-**Actions → Linux AppImage** run. On a desktop with X11 or XWayland and
+Download the AppImage from [GitHub Releases](https://github.com/lydiaperspective/music-dl/releases/latest). See [playlist setup](../PLAYLISTS.md).
+On a desktop with X11 or XWayland and
 a default web browser, run
 
 ```sh

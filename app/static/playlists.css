@@ -1,0 +1,20 @@
+main {min-width:0}
+#lists {padding-bottom:135px}
+#lists .bar {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+#lists input:not([type=checkbox]), #lists select, #lists textarea {
+  min-width:0; max-width:100%; padding:10px; background:var(--panel2); color:inherit;
+  border:1px solid #414556;border-radius:9px;font:inherit
+}
+#lists select {flex:1}
+#lists .art {width:128px;height:128px;object-fit:cover;border-radius:12px;background:var(--panel2)}
+#lists .meta {flex:1;min-width:180px;display:grid;gap:8px}
+#lists #name {font-size:21px;font-weight:650}
+#lists details {background:var(--panel);padding:12px;border-radius:12px;margin:14px 0}
+#lists summary {cursor:pointer}
+#lists .row {display:flex;align-items:center;gap:6px;padding:9px 0;border-bottom:1px solid var(--panel2)}
+#lists .song {flex:1;min-width:0;overflow-wrap:anywhere;text-align:left;background:none;color:inherit;padding:0}
+#lists small {display:block;color:var(--muted);font-weight:400}
+#lists a {color:var(--accent)}
+#lists .missing {color:var(--warn)}
+#repeat.on {color:var(--ok)}
+@media(max-width:650px){#player {flex-wrap:wrap;gap:6px} #player .pctl button{padding:6px}}

@@ -685,4 +685,27 @@ def library_stream(path: str):
     return FileResponse(f, media_type=AUDIO_TYPES[f.suffix.lower()])  # supports Range requests for seeking
 
 
+@app.get("/api/local-tracks")
+def local_tracks():
+    tracks = []
+    for artist in subdirs(MUSIC_DIR):
+        if artist.is_symlink():
+            continue
+        for album in subdirs(artist):
+            if album.is_symlink():
+                continue
+            has_cover = find_cover(album) is not None
+            for f in sorted(album.iterdir()):
+                if f.is_symlink() or not f.is_file() or f.name.startswith(".") or f.suffix.lower() not in AUDIO_TYPES:
+                    continue
+                t = track_info(f)
+                tracks.append(dict(path=f.relative_to(MUSIC_DIR).as_posix(), title=t["title"],
+                                   artist=t["artist"] or artist.name, album=album.name, hasCover=has_cover))
+    return tracks
+
+
+from . import playlists
+app.include_router(playlists.router)
+threading.Thread(target=playlists.run, daemon=True).start()
+
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

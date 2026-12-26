@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dir="$work/MusicDL.AppDir"
 mkdir -p "$dir/media/bin"
-cp -r app desktop/{AppRun,launcher.py,music-dl.desktop,music-dl.png} "$dir/"
+cp -r app spotify_login.py desktop/{AppRun,launcher.py,music-dl.desktop,music-dl.png} "$dir/"
 chmod +x "$dir/AppRun"
 uv python install 3.12 --install-dir "$work/runtime" --no-bin
 mv "$work"/runtime/cpython-3.12.*-linux-x86_64-gnu "$dir/python"
