@@ -36,13 +36,15 @@ const openLists = (() => {
       lists[key] = await api(endpoint + "/" + key, {
         method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(item)
       });
+      const keepOpen = $("#playlistSettings").open && (!selected || selected === key);
       selected = key;
-      draw();
+      draw(keepOpen);
+      return true;
     } catch (e) { report(e); }
     finally { view.inert = false; }
   }
 
-  function draw() {
+  function draw(keepOpen = false) {
     current = lists[selected] || blank();
     const p = current;
     const desktop = document.documentElement.dataset.desktop === "true";
@@ -51,46 +53,53 @@ const openLists = (() => {
     const remoteHttp = location.protocol === "http:" && !["127.0.0.1","localhost"].includes(location.hostname);
     const registration = desktop ? "http://127.0.0.1/api/spotify/callback" : redirect;
     view.innerHTML = `
-      <div class="bar">
+      <div class="controls">
         <select id="pickList" aria-label="Playlist">${Object.entries(lists).map(([key,l]) =>
           `<option value="${key}" ${key===selected?"selected":""}>${esc(l.title)}</option>`).join("")}</select>
         <button id="newList">+ New</button><button class="ghost" id="reload">Refresh</button>
       </div>
-      <div class="bar">
+      <div class="controls">
         <img class="art" alt="Playlist cover" src="${p.cover || '/music-dl.svg'}">
         <div class="meta">
           <input aria-label="Title" id="name" maxlength="200" value="${esc(p.title)}">
           <textarea aria-label="Description" rows="2" maxlength="3000" placeholder="Add a description" id="notes">${esc(p.description)}</textarea>
-          <div class="bar"><button id="photo" class="small ghost">Change cover</button>
+          <div class="controls"><button id="photo" class="small ghost">Change cover</button>
           <input type="file" hidden id="photoFile" accept="image/png,image/jpeg,image/webp">
           <button id="saveList" class="small">Save details</button>
           <button id="copyList" class="small ghost">Duplicate</button>
           <button id="deleteList" class="small ghost" ${selected?"":"disabled"}>Delete</button></div>
         </div>
       </div>
-      <details ${p.sync?"open":""}>
-        <summary>Spotify sync · ${p.sync?"On":"Off"}</summary>
-        <p>Follow Spotify’s track list and order while Music DL is running. Duplicate to edit tracks locally.</p>
-        <div class="bar"><input type="text" style="flex:1" id="spotifyLink" aria-label="Spotify playlist URL" placeholder="Paste Spotify playlist link"
+      <details id="playlistSettings" ${keepOpen?"open":""}>
+        <summary>Playlist settings <span class="syncState ${p.sync?"active":""}">Spotify sync ${p.sync?"on":"off"}</span></summary>
+        <label for="spotifyLink">Spotify playlist URL</label>
+        <input id="spotifyLink" type="text" placeholder="https://open.spotify.com/playlist/…"
           value="${p.spotify?'https://open.spotify.com/playlist/'+p.spotify:''}">
-        <label><input type="checkbox" id="syncCheck" ${p.sync?"checked":""}> Sync</label></div>
-        <div class="bar"><label>Check every <input id="hours" type="number" min="0.25" max="8760" step="any" value="${p.hours??5}" style="width:95px"> hours</label>
-        <small>Minimum 15 minutes</small>
-        ${connected?'<button id="reconnect" class="ghost small">Reconnect Spotify</button>':""}</div>
+        <label class="syncSwitch"><input type="checkbox" role="switch" id="syncCheck" ${p.sync?"checked":""}>Sync this playlist</label>
+        <p class="syncHint">Follow Spotify’s tracks and order while Music DL is running. Switch off to keep an editable local copy.</p>
+        <div class="controls">
+          <label for="hours">Check every</label>
+          <input id="hours" type="number" required min="0.25" max="8760" step="any" value="${p.hours??5}">
+          hours <small>Minimum 15 minutes</small>
+        </div>
+        <div class="controls">
+          <button id="saveSync">Save settings</button>
+          ${p.spotify?`<a href="https://open.spotify.com/playlist/${p.spotify}" target="_blank" rel="noopener">Open in Spotify</a>`:""}
+          ${connected?'<button id="reconnect" class="ghost small">Reconnect Spotify</button>':""}
+        </div>
         <div id="connectBox" hidden>
           ${remoteHttp ? "<p class='missing'>For sign-in, use HTTPS or open Music DL on the container host via 127.0.0.1. Spotify cannot redirect to a plain HTTP network address.</p>" : ""}
           <p>One-time setup for this library. Create a Web API app in the
           <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer dashboard</a>
           and register this redirect URI exactly</p>
           <code style="overflow-wrap:anywhere">${esc(registration)}</code>
-          <div class="bar"><input id="client" placeholder="Spotify client ID" aria-label="Spotify client ID">
+          <div class="controls"><input id="client" placeholder="Spotify client ID" aria-label="Spotify client ID">
           <button id="authorize" ${remoteHttp?"disabled":""}>Connect Spotify</button></div>
           <div id="loginStatus" role="status"></div>
         </div>
         <small id="syncStatus">${p.checked?'Last checked '+new Date(p.checked*1000).toLocaleString():p.sync?'Checking Spotify…':''} ${esc(p.error)}</small>
-        ${p.spotify?`<a href="https://open.spotify.com/playlist/${p.spotify}" target="_blank" rel="noopener">Open in Spotify</a>`:""}
       </details>
-      <div class="bar"><button id="playAll">▶ Play</button><button id="shuffle" class="ghost">Shuffle</button>
+      <div class="controls"><button id="playAll">▶ Play</button><button id="shuffle" class="ghost">Shuffle</button>
         <span id="count"></span></div>
       <div id="songs"></div>
       <div id="addArea" ${p.sync?"hidden":""}>
@@ -102,7 +111,7 @@ const openLists = (() => {
     $("#reload").onclick = load;
     $("#newList").onclick = () => {selected = undefined; draw(); $("#pickList").selectedIndex=-1; $("#name").select();};
     let cover = p.cover;
-    const details = () => ({...p, title:$("#name").value.trim(), description:$("#notes").value, cover, hours:Number($("#hours").value)||5});
+    const details = () => ({...p, title:$("#name").value.trim(), description:$("#notes").value, cover});
     $("#photo").onclick = () => $("#photoFile").click();
     $("#photoFile").onchange = async e => {
       const file = e.target.files[0];
@@ -119,7 +128,7 @@ const openLists = (() => {
         $("#lists .art").src = cover;
       } catch(e) { report(e); }
     };
-    $("#saveList").onclick = () => save(details());
+    $("#saveList").onclick = applySync;
     $("#copyList").onclick = () => save({...details(), title:details().title.slice(0,193)+" (copy)",
       revision:0, sync:false, spotify:""}, id());
     $("#deleteList").onclick = async () => {
@@ -132,18 +141,23 @@ const openLists = (() => {
     const toggle = $("#syncCheck"), link = $("#spotifyLink"), hours = $("#hours");
     const box = $("#connectBox"), status = $("#loginStatus");
     const spotifyId = () => link.value.trim().match(/^(?:https:\/\/open\.spotify\.com\/(?:intl-[^/]+\/)?playlist\/|spotify:playlist:)?([a-zA-Z0-9]{22})(?:[?#].*)?$/)?.[1];
-    function applySync() {
+    async function applySync() {
       const spotify = spotifyId(), sync = toggle.checked;
-      if (sync && !spotify) {
+      if ((sync || link.value.trim()) && !spotify) {
+        $("#playlistSettings").open = true;
+        toggle.checked = p.sync;
         toast("Enter a Spotify playlist URL.",true);
         link.focus();
         return;
       }
-      if (!hours.value || !hours.reportValidity()) {
-        hours.value = p.hours ?? 5;
+      if (!hours.checkValidity()) {
+        $("#playlistSettings").open = true;
+        hours.reportValidity();
+        toggle.checked = p.sync;
         return;
       }
       if (sync && !connected) {
+        $("#playlistSettings").open = true;
         box.hidden = false;
         $("#client").focus();
         return;
@@ -153,22 +167,18 @@ const openLists = (() => {
         toggle.checked = p.sync;
         return;
       }
-      save({...details(), spotify:spotify||p.spotify||"", sync, hours:Number(hours.value)});
+      const saved = await save({...details(), spotify:spotify||"", sync, hours:Number(hours.value)});
+      if (saved) toast(sync ? "Playlist saved · Sync on" : "Playlist saved · Sync off");
+      else toggle.checked = p.sync;
     }
+    $("#saveSync").onclick = applySync;
     toggle.onchange = () => {
-      if (!toggle.checked && !p.sync) {box.hidden = true; return;}
+      if (!toggle.checked) box.hidden = true;
       applySync();
     };
-    hours.onkeydown = e => {if (e.key==="Enter") hours.blur();};
-    hours.onchange = () => {
-      if (p.sync && toggle.checked) applySync();
-    };
-    link.oninput = () => {
-      if (toggle.checked && !p.sync && spotifyId()) applySync();
-    };
-    link.onchange = () => {
-      if (p.sync && spotifyId() && spotifyId() !== p.spotify) applySync();
-    };
+    for (const input of [hours, link]) {
+      input.onkeydown = e => {if (e.key==="Enter") applySync();};
+    }
     if ($("#reconnect")) $("#reconnect").onclick = () => {box.hidden=false;};
     $("#authorize").onclick = async event => {
       const client_id = $("#client").value.trim();
@@ -208,9 +218,10 @@ const openLists = (() => {
           if (!marker.isConnected) return;
           if (data.revision !== p.revision) {
             if ($("#name").value===p.title && $("#notes").value===p.description && cover===p.cover &&
-                box.hidden && !view.contains(document.activeElement)) {
+                box.hidden && (spotifyId()||"")===p.spotify && Number(hours.value)===(p.hours??5) &&
+                !view.contains(document.activeElement)) {
               lists[selected] = data;
-              draw();
+              draw($("#playlistSettings").open);
             } else marker.textContent="Playlist changed. Refresh to load the latest tracks.";
             return;
           }

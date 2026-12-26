@@ -87,6 +87,15 @@ app.whenReady().then(async () => {
     }
     if (!await win.webContents.executeJavaScript('document.querySelector("#hours").value==="5" && !document.querySelector("#browserOpen")'))
       throw Error("Unexpected desktop playlist or browser controls");
+    const readable = await win.webContents.executeJavaScript(`(() => {
+      document.querySelector("#playlistSettings").open = true;
+      return ["#spotifyLink","#syncCheck","#hours","#saveSync","#pickList"].every(selector => {
+        const field = document.querySelector(selector);
+        const row = field.closest(".controls") || field.parentElement;
+        return field.offsetHeight >= 20 && row.clientHeight >= field.offsetHeight;
+      });
+    })()`);
+    if (!readable) throw Error("Playlist controls clipped");
     await preferences();
     if (!await settings.webContents.executeJavaScript('!!document.querySelector("#MUSIC_DIR")'))
       throw Error("Missing settings");

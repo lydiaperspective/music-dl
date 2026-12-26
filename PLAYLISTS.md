@@ -18,7 +18,7 @@ tracks by the same artists. No listening history or YouTube cookies are used.
 ## Optional Spotify connection
 
 1. Open **Playlists**, choose **New** or an existing playlist and expand
-   **Spotify sync**. Paste a Spotify playlist link and turn on **Sync**.
+   **Playlist settings**. Paste a Spotify playlist link and turn on **Sync this playlist**.
    This replaces playlist membership and order. Duplicate first to keep a copy.
 2. On first use, create a Web API app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
    Register the exact redirect URI displayed in Music DL. The AppImage uses
@@ -33,8 +33,8 @@ tracks by the same artists. No listening history or YouTube cookies are used.
    Spotify** if the account authorization expires. Development mode can require
    Premium and restrict access to your own or collaborative playlists.
 4. Each list defaults to five hours. Change **Check every** and press Enter
-   or leave the field to save while sync is enabled. Use decimal hours from
-   0.25 to 8760. Turn off **Sync** to keep a local editable copy.
+   or click **Save settings**. You can save the URL and schedule with sync off. Use decimal hours from
+   0.25 to 8760. Turn off **Sync this playlist** to keep a local editable copy.
 
 Checks only run while Music DL is open or the container is running.
 Overdue checks resume at startup. The app checks snapshot IDs before fetching
