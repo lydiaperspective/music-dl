@@ -1,0 +1,101 @@
+const {app, BrowserWindow, dialog, ipcMain, session, shell} = require("electron");
+const {spawnSync} = require("node:child_process");
+const path = require("node:path");
+const origin = process.env.MUSIC_ORIGIN;
+const secret = process.env.MUSIC_SESSION;
+const values = JSON.parse(process.env.MUSIC_VALUES);
+const test = process.argv.includes("--smoke-test");
+const recovery = process.env.MUSIC_RECOVERY;
+delete process.env.MUSIC_SESSION;
+let win, settings;
+const icon = path.join(__dirname, "../music-dl.png");
+const prefs = {sandbox:true, contextIsolation:true, nodeIntegration:false};
+
+function makeWindow(options, script) {
+  const w = new BrowserWindow({icon, ...options,
+    webPreferences:{...prefs, preload:path.join(__dirname, script)}});
+  w.removeMenu();
+  w.webContents.on("will-navigate", event => event.preventDefault());
+  w.webContents.setWindowOpenHandler(({url}) => {
+    if (url.startsWith("https://open.spotify.com/playlist/")) shell.openExternal(url);
+    return {action:"deny"};
+  });
+  return w;
+}
+
+async function busy() {
+  const result = await fetch(origin+"/api/queue",{headers:{"X-Music-Session":secret}});
+  return (await result.json()).some(j => ["running","queued"].includes(j.status));
+}
+
+async function preferences() {
+  if (settings) return settings.focus();
+  settings = makeWindow({parent:win, modal:true, title:"Music DL Settings",
+    width:610,height:630,backgroundColor:"#14151a"}, "preferences.js");
+  settings.on("closed", () => { settings = null; });
+  await settings.loadFile(path.join(__dirname, "settings.html"));
+}
+
+ipcMain.on("settings", event => {
+  if (event.sender === win.webContents) preferences();
+});
+ipcMain.handle("values", event => {
+  if (event.sender === settings?.webContents)
+    return {values:recovery ? {...values,...JSON.parse(recovery)} : values, recovery:!!recovery};
+});
+ipcMain.handle("folder", async (event, defaultPath) => {
+  if (event.sender !== settings?.webContents) return;
+  const {filePaths} = await dialog.showOpenDialog(settings, {
+    defaultPath, properties:["openDirectory","createDirectory","showHiddenFiles"]});
+  return filePaths[0];
+});
+ipcMain.handle("apply", async (event, data) => {
+  if (event.sender !== settings?.webContents) return;
+  if (await busy()) return "Wait for the download queue to finish before restarting.";
+  const result = spawnSync(process.env.MUSIC_PYTHON,[path.join(__dirname,"../launcher.py"),"--save"],
+    {input:JSON.stringify(data),encoding:"utf8"});
+  if (result.status !== 0) return result.stderr || "Could not save settings.";
+  app.exit(42);
+});
+
+app.whenReady().then(async () => {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((_wc,_perm,respond) => respond(false));
+  ses.webRequest.onBeforeSendHeaders((details, done) => {
+    if (details.url.startsWith(origin+"/")) details.requestHeaders["X-Music-Session"] = secret;
+    done({requestHeaders:details.requestHeaders});
+  });
+  win = makeWindow({width:1220,height:820,minWidth:700,minHeight:480,
+    backgroundColor:"#14151a",title:"Music DL"}, "preload.js");
+  win.on("close", async event => {
+    event.preventDefault();
+    if (await busy().catch(()=>false)) {
+      const {response} = await dialog.showMessageBox(win,{message:"Stop active downloads and quit?",
+        buttons:["Keep running","Quit"],cancelId:0});
+      if (!response) return;
+    }
+    app.exit(0);
+  });
+  await win.loadURL(origin);
+  if (test) {
+    if (!await win.webContents.executeJavaScript('!!document.querySelector("#desktopSettings") && !!document.querySelector("#libraryView")'))
+      throw Error("Missing desktop UI");
+    await preferences();
+    if (!await settings.webContents.executeJavaScript('!!document.querySelector("#MUSIC_DIR")'))
+      throw Error("Missing settings");
+    for (let i=0; i<50; i++) {
+      if (await settings.webContents.executeJavaScript('document.querySelector("#MUSIC_DIR").value')) break;
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+    const folder = await settings.webContents.executeJavaScript('document.querySelector("#MUSIC_DIR").value');
+    if (folder !== values.MUSIC_DIR) throw Error("Settings failed to load");
+    const response = await fetch(origin+"/api/config");
+    if (response.status !== 403) throw Error("Missing session protection");
+    if (process.env.MUSIC_RESTART_TEST && values.AUDIO_FORMAT !== "mp3") {
+      await settings.webContents.executeJavaScript('document.querySelector("#AUDIO_FORMAT").value="mp3";document.querySelector("#apply").click()');
+      return;
+    }
+    console.log("Desktop smoke test passed");
+    app.exit(0);
+  } else if (recovery) await preferences();
+}).catch(err => {console.error(err); app.exit(1);});

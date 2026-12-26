@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Music DL Settings</title>
+<style>
+*{box-sizing:border-box}
+body{margin:24px;background:#14151a;color:#e7e9ee;font:14px system-ui;color-scheme:dark}
+h2{margin:0 0 16px}label{display:block;margin:14px 0 6px;font-weight:600}
+div,footer{display:flex;gap:10px}section{flex:1}
+input,select,button{font:inherit;color:inherit;background:#262935;border:1px solid #414556;padding:9px;border-radius:8px}
+input,select{min-width:0;width:100%}button{cursor:pointer;white-space:nowrap}
+button:hover{border-color:#7c9cff}footer{justify-content:end;margin-top:18px}
+#apply{background:#7c9cff;color:#101426;font-weight:600}
+p{color:#adb6cb;line-height:1.5}#error{color:#ffafa0}
+</style>
+<h2>Settings</h2>
+<label for="MUSIC_DIR">Music folder</label>
+<div><input id="MUSIC_DIR"><button>Browse…</button></div>
+<div>
+<section><label for="AUDIO_FORMAT">Format</label><select id="AUDIO_FORMAT"><option>m4a</option><option>mp3</option><option>opus</option></select></section>
+<section><label for="AUDIO_BITRATE">Bitrate (kbps)</label><input type="number" min="0" max="512" id="AUDIO_BITRATE"></section>
+<section><label for="YTDLP_UPDATE_HOURS">Update every (hours)</label><input type="number" min="0" step="any" id="YTDLP_UPDATE_HOURS"></section>
+</div>
+<p>Bitrate 0 uses the default. Opus ignores bitrate.<br>Set updates to 0 to check yt-dlp only at startup.</p>
+<label for="REMOTE_BROWSER_PROFILE">Firefox / Waterfox profile (optional)</label>
+<div><input id="REMOTE_BROWSER_PROFILE" placeholder="Folder containing cookies.sqlite"><button>Browse…</button></div>
+<label for="CONFIG_DIR">Private config folder</label>
+<div><input id="CONFIG_DIR"><button>Browse…</button></div>
+<p>Choose a trusted location for playlists, credentials and updates. Changing folders leaves existing files where they are.</p>
+<p id="error" role="alert"></p>
+<footer><button id="cancel">Cancel</button><button id="apply">Save and restart</button></footer>
