@@ -17,7 +17,7 @@ function makeWindow(options, script) {
   w.removeMenu();
   w.webContents.on("will-navigate", event => event.preventDefault());
   w.webContents.setWindowOpenHandler(({url}) => {
-    if (url.startsWith("https://open.spotify.com/playlist/")) shell.openExternal(url);
+    if (url.startsWith("https://open.spotify.com/playlist/") || url.startsWith("https://accounts.spotify.com/authorize?") || url === "https://developer.spotify.com/dashboard") shell.openExternal(url);
     return {action:"deny"};
   });
   return w;
@@ -80,6 +80,13 @@ app.whenReady().then(async () => {
   if (test) {
     if (!await win.webContents.executeJavaScript('!!document.querySelector("#desktopSettings") && !!document.querySelector("#libraryView")'))
       throw Error("Missing desktop UI");
+    await win.webContents.executeJavaScript('document.querySelector("[data-tab=lists]").click()');
+    for (let i=0; i<60; i++) {
+      if (await win.webContents.executeJavaScript('!!document.querySelector("#syncCheck")')) break;
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+    if (!await win.webContents.executeJavaScript('document.querySelector("#hours").value==="5" && !document.querySelector("#browserOpen")'))
+      throw Error("Unexpected desktop playlist or browser controls");
     await preferences();
     if (!await settings.webContents.executeJavaScript('!!document.querySelector("#MUSIC_DIR")'))
       throw Error("Missing settings");

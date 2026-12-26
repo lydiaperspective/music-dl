@@ -17,36 +17,27 @@ tracks by the same artists. No listening history or YouTube cookies are used.
 
 ## Optional Spotify connection
 
-1. Create a Web API app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
-   Register exactly `http://127.0.0.1:8888/callback` as a redirect URI.
-   Copy the client ID. No client secret is needed. Spotify development mode
-   can require Premium and restrict access to owned or collaborative lists.
-2. On a machine with a browser run one of the following, replacing CLIENT_ID
-   and adjusting the destination to your actual config directory.
+1. Open **Playlists**, choose **New** or an existing playlist and expand
+   **Spotify sync**. Paste a Spotify playlist link and turn on **Sync**.
+   This replaces playlist membership and order. Duplicate first to keep a copy.
+2. On first use, create a Web API app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
+   Register the exact redirect URI displayed in Music DL. The AppImage uses
+   a loopback URI without a registered port so Spotify can return to its
+   temporary local port. For a container, open the app on the host at
+   http://127.0.0.1:8080 or through an HTTPS reverse proxy. Plain HTTP LAN
+   addresses are unsupported by Spotify. Add both URIs if using both versions.
+3. Enter the client ID, choose **Connect Spotify**, and approve playlist
+   read access in your browser. Leave the playlist open until sign-in completes.
+   Music DL saves a private refresh credential in the config folder and starts
+   syncing. No client secret or terminal command is needed. Use **Reconnect
+   Spotify** if the account authorization expires. Development mode can require
+   Premium and restrict access to your own or collaborative playlists.
+4. Each list defaults to five hours. Change **Check every** and press Enter
+   or leave the field to save while sync is enabled. Use decimal hours from
+   0.25 to 8760. Turn off **Sync** to keep a local editable copy.
 
-   **AppImage**
-
-   ```sh
-   chmod +x MusicDL-x86_64.AppImage
-   ./MusicDL-x86_64.AppImage --spotify-login CLIENT_ID ~/.config/music-dl
-   ```
-
-   **Podman** from the repo on the host with Python 3
-
-   ```sh
-   python3 spotify_login.py CLIENT_ID ./config
-   ```
-
-   For a headless host, authorize locally and securely transfer only
-   `spotify.json` into the host config folder. Keep it private and writable
-   by the service user. Reauthorize if the refresh token expires.
-3. Approve read access in Spotify. Refresh Playlists, create a new list,
-   expand **Spotify sync**, paste the playlist URL, check **Sync**, and
-   click **Apply**. Refresh after the first check to see the results.
-   Uncheck **Sync** and apply to stop and keep a local editable copy.
-
-While running, the app checks each enabled playlist every five hours.
-Overdue checks resume at startup. It checks snapshot IDs before fetching
+Checks only run while Music DL is open or the container is running.
+Overdue checks resume at startup. The app checks snapshot IDs before fetching
 pages, respects rate-limit cooldowns and preserves the prior list on errors.
 Refresh in the UI reloads local data without requesting a Spotify check.
 

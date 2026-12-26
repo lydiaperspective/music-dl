@@ -1,5 +1,6 @@
 const {ipcRenderer} = require("electron");
 window.addEventListener("DOMContentLoaded", () => {
+  document.documentElement.dataset.desktop = "true";
   document.querySelector("h1").textContent = document.title = "Music DL";
   const button = document.createElement("button");
   button.id = "desktopSettings";

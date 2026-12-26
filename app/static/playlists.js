@@ -45,6 +45,11 @@ const openLists = (() => {
   function draw() {
     current = lists[selected] || blank();
     const p = current;
+    const desktop = document.documentElement.dataset.desktop === "true";
+    const redirect = (location.protocol === "https:" ? location.origin :
+      "http://127.0.0.1:"+(location.port || "80"))+"/api/spotify/callback";
+    const remoteHttp = location.protocol === "http:" && !["127.0.0.1","localhost"].includes(location.hostname);
+    const registration = desktop ? "http://127.0.0.1/api/spotify/callback" : redirect;
     view.innerHTML = `
       <div class="bar">
         <select id="pickList" aria-label="Playlist">${Object.entries(lists).map(([key,l]) =>
@@ -65,13 +70,24 @@ const openLists = (() => {
       </div>
       <details ${p.sync?"open":""}>
         <summary>Spotify sync · ${p.sync?"On":"Off"}</summary>
-        <p>${connected?"Account configured.":"Run spotify_login.py first, then refresh."}
-        Checks every 5 hours while running. Sync replaces the track list and order. Duplicate for manual edits.</p>
+        <p>Follow Spotify’s track list and order while Music DL is running. Duplicate to edit tracks locally.</p>
         <div class="bar"><input type="text" style="flex:1" id="spotifyLink" aria-label="Spotify playlist URL" placeholder="Paste Spotify playlist link"
           value="${p.spotify?'https://open.spotify.com/playlist/'+p.spotify:''}">
-        <label><input type="checkbox" id="syncCheck" ${p.sync?"checked":""}> Sync</label>
-        <button id="applySync">Apply</button></div>
-        <small>${p.checked?'Last checked '+new Date(p.checked*1000).toLocaleString():p.sync?'Waiting for first check. Refresh to see changes.':''} ${esc(p.error)}</small>
+        <label><input type="checkbox" id="syncCheck" ${p.sync?"checked":""}> Sync</label></div>
+        <div class="bar"><label>Check every <input id="hours" type="number" min="0.25" max="8760" step="any" value="${p.hours??5}" style="width:95px"> hours</label>
+        <small>Minimum 15 minutes</small>
+        ${connected?'<button id="reconnect" class="ghost small">Reconnect Spotify</button>':""}</div>
+        <div id="connectBox" hidden>
+          ${remoteHttp ? "<p class='missing'>For sign-in, use HTTPS or open Music DL on the container host via 127.0.0.1. Spotify cannot redirect to a plain HTTP network address.</p>" : ""}
+          <p>One-time setup for this library. Create a Web API app in the
+          <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer dashboard</a>
+          and register this redirect URI exactly</p>
+          <code style="overflow-wrap:anywhere">${esc(registration)}</code>
+          <div class="bar"><input id="client" placeholder="Spotify client ID" aria-label="Spotify client ID">
+          <button id="authorize" ${remoteHttp?"disabled":""}>Connect Spotify</button></div>
+          <div id="loginStatus" role="status"></div>
+        </div>
+        <small id="syncStatus">${p.checked?'Last checked '+new Date(p.checked*1000).toLocaleString():p.sync?'Checking Spotify…':''} ${esc(p.error)}</small>
         ${p.spotify?`<a href="https://open.spotify.com/playlist/${p.spotify}" target="_blank" rel="noopener">Open in Spotify</a>`:""}
       </details>
       <div class="bar"><button id="playAll">▶ Play</button><button id="shuffle" class="ghost">Shuffle</button>
@@ -86,7 +102,7 @@ const openLists = (() => {
     $("#reload").onclick = load;
     $("#newList").onclick = () => {selected = undefined; draw(); $("#pickList").selectedIndex=-1; $("#name").select();};
     let cover = p.cover;
-    const details = () => ({...p, title:$("#name").value.trim(), description:$("#notes").value, cover});
+    const details = () => ({...p, title:$("#name").value.trim(), description:$("#notes").value, cover, hours:Number($("#hours").value)||5});
     $("#photo").onclick = () => $("#photoFile").click();
     $("#photoFile").onchange = async e => {
       const file = e.target.files[0];
@@ -113,16 +129,97 @@ const openLists = (() => {
         await load();
       } catch(e) { report(e); }
     };
-    $("#applySync").onclick = () => {
-      const link = $("#spotifyLink").value.trim();
-      const spotify = link.match(/^(?:https:\/\/open\.spotify\.com\/(?:intl-[^/]+\/)?playlist\/|spotify:playlist:)?([a-zA-Z0-9]{22})(?:[?#].*)?$/)?.[1];
-      const sync = $("#syncCheck").checked;
-      if ((link || sync) && !spotify) return toast("Enter a Spotify playlist URL.",true);
+    const toggle = $("#syncCheck"), link = $("#spotifyLink"), hours = $("#hours");
+    const box = $("#connectBox"), status = $("#loginStatus");
+    const spotifyId = () => link.value.trim().match(/^(?:https:\/\/open\.spotify\.com\/(?:intl-[^/]+\/)?playlist\/|spotify:playlist:)?([a-zA-Z0-9]{22})(?:[?#].*)?$/)?.[1];
+    function applySync() {
+      const spotify = spotifyId(), sync = toggle.checked;
+      if (sync && !spotify) {
+        toast("Enter a Spotify playlist URL.",true);
+        link.focus();
+        return;
+      }
+      if (!hours.value || !hours.reportValidity()) {
+        hours.value = p.hours ?? 5;
+        return;
+      }
+      if (sync && !connected) {
+        box.hidden = false;
+        $("#client").focus();
+        return;
+      }
       if (sync && p.tracks.length && (!p.sync || spotify !== p.spotify) &&
-          !confirm("Replace these playlist entries with Spotify’s track list?")) return;
-      save({...details(), spotify:spotify||"", sync});
+          !confirm("Replace these playlist entries with Spotify’s track list?")) {
+        toggle.checked = p.sync;
+        return;
+      }
+      save({...details(), spotify:spotify||p.spotify||"", sync, hours:Number(hours.value)});
+    }
+    toggle.onchange = () => {
+      if (!toggle.checked && !p.sync) {box.hidden = true; return;}
+      applySync();
     };
-
+    hours.onkeydown = e => {if (e.key==="Enter") hours.blur();};
+    hours.onchange = () => {
+      if (p.sync && toggle.checked) applySync();
+    };
+    link.oninput = () => {
+      if (toggle.checked && !p.sync && spotifyId()) applySync();
+    };
+    link.onchange = () => {
+      if (p.sync && spotifyId() && spotifyId() !== p.spotify) applySync();
+    };
+    if ($("#reconnect")) $("#reconnect").onclick = () => {box.hidden=false;};
+    $("#authorize").onclick = async event => {
+      const client_id = $("#client").value.trim();
+      if (!/^[a-f0-9]{32}$/i.test(client_id)) return toast("Enter your 32-character Spotify client ID.",true);
+      const button = event.target;
+      const popup = desktop ? null : window.open("about:blank","_blank");
+      button.disabled=true;
+      try {
+        const {url,ticket} = await api("/api/spotify/login",{method:"POST",
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({client_id,redirect})});
+        if (popup) {popup.opener=null; popup.location=url;}
+        else if (desktop) window.open(url,"_blank","noopener");
+        status.innerHTML=`<a href="${esc(url)}" target="_blank" rel="noopener">Continue in Spotify</a> · Waiting for permission…`;
+        while (box.isConnected && !box.hidden) {
+          await new Promise(r=>setTimeout(r,2000));
+          if (!box.isConnected || box.hidden) return;
+          const result = await api("/api/spotify/status?ticket="+encodeURIComponent(ticket));
+          if (result.status==="connected") {
+            connected=true;
+            box.hidden=true;
+            toast("Spotify connected");
+            if (toggle.checked && !p.sync) applySync();
+            else if (p.sync) load();
+            return;
+          }
+          if (["failed","expired"].includes(result.status)) throw Error("Spotify sign-in cancelled or expired. Try again.");
+        }
+      } catch(e) {status.textContent=e.message;}
+      finally {button.disabled=false;}
+    };
+    if (p.sync) {
+      const marker = $("#syncStatus");
+      const update = async () => {
+        if (!marker.isConnected || view.hidden) return;
+        try {
+          const data = await api(endpoint+"/progress/"+selected+"?revision="+p.revision);
+          if (!marker.isConnected) return;
+          if (data.revision !== p.revision) {
+            if ($("#name").value===p.title && $("#notes").value===p.description && cover===p.cover &&
+                box.hidden && !view.contains(document.activeElement)) {
+              lists[selected] = data;
+              draw();
+            } else marker.textContent="Playlist changed. Refresh to load the latest tracks.";
+            return;
+          }
+          if (data.blocked > Date.now()/1000) marker.textContent="Spotify paused requests until "+new Date(data.blocked*1000).toLocaleString();
+        } catch(e) {report(e);}
+        setTimeout(update, p.due ? 30000 : 3000);
+      };
+      setTimeout(update, p.due ? 30000 : 2000);
+    }
     const local = p.tracks.map(resolve);
     const playable = local.filter(Boolean);
     $("#count").textContent = p.tracks.length+" tracks · "+(local.length-playable.length)+" missing";

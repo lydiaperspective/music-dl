@@ -704,7 +704,8 @@ def local_tracks():
     return tracks
 
 
-from . import playlists
+from . import playlists, spotify_auth
+app.include_router(spotify_auth.router)
 app.include_router(playlists.router)
 threading.Thread(target=playlists.run, daemon=True).start()
 

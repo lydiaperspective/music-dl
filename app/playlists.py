@@ -20,6 +20,7 @@ auth = root / "spotify.json"
 lock = threading.Lock()
 wake = threading.Event()
 interval = 5 * 3600
+auth_lock = threading.Lock()
 
 
 def write(path, data):
@@ -45,6 +46,7 @@ class Playlist(BaseModel):
     tracks: list[Track]
     spotify: str = Field(default="", pattern=r"^([a-zA-Z0-9]{22})?$")
     sync: bool = False
+    hours: float = Field(default=5, ge=0.25, le=8760, allow_inf_nan=False)
     revision: int = 0
 
 
@@ -70,6 +72,8 @@ def save(key: str, body: Playlist):
         item = body.model_dump()
         if body.sync and old.get("sync") and old["spotify"] == body.spotify:
             item.update({k: old[k] for k in ("tracks", "checked", "snapshot", "error", "due") if k in old})
+            if old.get("hours", 5) != body.hours:
+                item["due"] = old.get("checked", 0) + body.hours * 3600
         item["revision"] += 1
         state["lists"][key] = item
         write(store, state)
@@ -89,6 +93,11 @@ def delete(key: str, revision: int):
 
 
 def token():
+    with auth_lock:
+        return refresh_token()
+
+
+def refresh_token():
     config = json.loads(auth.read_text())
     data = urlencode(dict(config, grant_type="refresh_token")).encode()
     with urlopen("https://accounts.spotify.com/api/token", data, timeout=20) as response:
@@ -154,7 +163,7 @@ def poll():
         state = read()
         current = state["lists"].get(key)
         if current == item:
-            current.update(change, due=max(time.time() + interval, blocked), revision=item["revision"] + 1)
+            current.update(change, due=max(time.time() + item.get("hours", 5) * 3600, blocked), revision=item["revision"] + 1)
         if blocked:
             state["blocked"] = blocked
         write(store, state)
@@ -171,3 +180,15 @@ def run():
             logging.exception("Playlist scheduler failed")
             active = False
         wake.wait(3 if active else 60)
+
+
+@router.get("/progress/{key}")
+def progress(key: str, revision: int = -1):
+    with lock:
+        state = read()
+        item = state["lists"].get(key)
+        if not item:
+            raise HTTPException(404, "Playlist removed")
+        if revision == item["revision"]:
+            return {"revision": revision, "blocked": state.get("blocked", 0)}
+        return item

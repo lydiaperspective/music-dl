@@ -67,3 +67,29 @@ class PlaylistTests(unittest.TestCase):
         with patch.object(p, "fetch", side_effect=disable):
             p.poll()
         self.assertEqual(p.read()["lists"]["first"]["tracks"], [])
+
+    def test_per_list_schedule(self):
+        with patch.object(p, "fetch", return_value={"tracks": [], "snapshot": "new"}):
+            p.poll()
+        item = p.read()["lists"]["first"]
+        self.assertAlmostEqual(item["due"] - item["checked"], 18000, delta=2)
+        item["hours"] = 2.5
+        changed = p.save("first", p.Playlist(**item))
+        self.assertEqual(changed["due"] - item["checked"], 9000)
+        self.assertFalse(p.poll())
+        with self.assertRaises(ValueError):
+            p.Playlist(**{**item, "hours": 0})
+
+    def test_login_and_replay(self):
+        from urllib.parse import parse_qs, urlsplit
+        from app import spotify_auth as oauth
+        result = oauth.login(oauth.Login(client_id="b"*32, redirect="http://127.0.0.1:8080/api/spotify/callback"))
+        args = parse_qs(urlsplit(result["url"]).query)
+        self.assertEqual(args["code_challenge_method"], ["S256"])
+        state = args["state"][0]
+        with patch.object(oauth, "urlopen", return_value=io.BytesIO(b'{"refresh_token":"example"}')):
+            oauth.callback(state, "code")
+        self.assertEqual(oauth.status(result["ticket"])["status"], "connected")
+        self.assertEqual(json.loads(p.auth.read_text())["refresh_token"], "example")
+        with self.assertRaises(p.HTTPException):
+            oauth.callback(state, "code")
