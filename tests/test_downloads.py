@@ -11,7 +11,14 @@ os.environ.setdefault("MUSIC_DIR", _tmp + "/music")
 os.environ.setdefault("CONFIG_DIR", _tmp + "/config")
 os.environ.setdefault("YTDLP_UPDATE_HOURS", "0")
 
-from app import main as m, matching, playlists as p  # noqa: E402
+from app import matching, playlists as p  # noqa: E402
+
+try:
+    with patch.object(p, "run", lambda: None):  # keep the real Spotify scheduler out of tests
+        from app import main as m
+except ImportError as exc:
+    raise unittest.SkipTest(f"needs requirements.txt: {exc}")
+p.on_synced = None  # so other playlist tests never queue real downloads
 
 
 def fake_download(video_id, tmp, cookies):
