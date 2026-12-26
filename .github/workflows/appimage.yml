@@ -32,12 +32,17 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Version tags, plus every build of main that passes.
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: MusicDL-x86_64
@@ -45,7 +50,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=$GITHUB_REF_NAME
+          else
+            # Re-running an already released commit does nothing.
+            for t in $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/\")"); do
+              if grep -qxF "$t" <<<"$released"; then echo "Already released as $t"; exit 0; fi
+            done
+            # Use the version in package.json, or the next patch number if that isn't newer.
+            wanted=v$(jq -r .version desktop/window/package.json)
+            latest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$released" | sort -V | tail -1 || true)
+            if [[ -z $latest || ( $wanted != "$latest" && $(printf '%s\n' "$latest" "$wanted" | sort -V | tail -1) == "$wanted" ) ]]; then
+              tag=$wanted
+            else
+              tag=${latest%.*}.$((${latest##*.} + 1))
+            fi
+          fi
           sha256sum MusicDL-x86_64.AppImage > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" MusicDL-x86_64.AppImage SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Music DL $GITHUB_REF_NAME" \
-            --notes "Linux x86-64. Make the AppImage executable with \`chmod +x MusicDL-x86_64.AppImage\`. See [playlist and Spotify setup](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/PLAYLISTS.md)."
+          gh release create "$tag" MusicDL-x86_64.AppImage SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Music DL $tag" \
+            --notes "Linux x86-64. Make the AppImage executable with \`chmod +x MusicDL-x86_64.AppImage\`. See [playlist and Spotify setup](https://github.com/$GITHUB_REPOSITORY/blob/$tag/PLAYLISTS.md)."
