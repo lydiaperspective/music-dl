@@ -99,6 +99,21 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self.path("a"), f"Band/Record/02 - Song.{m.AUDIO_FORMAT}")
         self.assertFalse((self.music / "Band/Song").exists())
 
+    def test_prefers_song_over_music_video(self):
+        video, song = "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_ATV"
+        page = {"title": "Record", "audioPlaylistId": "x", "artists": [{"name": "Band"}], "tracks": [
+            {"title": "Intro", "videoId": "intro", "videoType": song},
+            {"title": "Song", "videoId": "clip", "videoType": video},
+            {"title": "Bonus", "videoId": "clip2", "videoType": video},
+            {"title": "Rare", "videoId": "only-video", "videoType": video}]}
+        playlist = {"tracks": [{"title": "Song", "videoId": "audio", "videoType": song}]}
+        found = [{"title": "Bonus", "videoId": "audio2", "videoType": song, "album": {"name": "Record"},
+                  "artists": [{"name": "Band"}]}]
+        with patch.object(FakeYTM, "get_playlist", lambda *a, **k: playlist, create=True), \
+                patch.object(FakeYTM, "search", lambda *a, **k: found):
+            tracks = m.prefer_songs(page)["tracks"]
+        self.assertEqual([x["videoId"] for x in tracks], ["intro", "audio", "audio2", "only-video"])
+
     def test_export(self):
         self.sync("a")
         outside = self.music.parent / "secret.mp3"

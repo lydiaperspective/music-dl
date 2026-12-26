@@ -103,6 +103,64 @@ def normalize_album(a, browse_id):
     }
 
 
+SONG = "MUSIC_VIDEO_TYPE_ATV"  # the audio release; other types are videos
+
+
+def is_video(t):
+    return (t.get("videoType") or SONG) != SONG
+
+
+def as_song(track, song):
+    track.update({k: song[k] for k in ("videoId", "videoType", "duration", "duration_seconds") if song.get(k)})
+    track["isAvailable"] = True
+
+
+def prefer_songs(album):
+    """Album pages often list the music video for a track. Swap in the song version where one exists."""
+    tracks = album.get("tracks") or []
+    if not any(map(is_video, tracks)):
+        return album
+
+    # 1. The album's audio playlist lists the same recordings as songs.
+    rows = []
+    if album.get("audioPlaylistId"):
+        try:
+            rows = ytm.get_playlist(album["audioPlaylistId"], limit=None).get("tracks") or []
+        except Exception as e:
+            print(f"[songs] audio playlist unavailable: {friendly_error(e)}", flush=True)
+    songs = [r for r in rows if r.get("videoId") and r.get("videoType") == SONG and r.get("isAvailable", True)]
+    for i, t in enumerate(tracks):
+        if not is_video(t):
+            continue
+        title = matching.norm(t.get("title"))
+        same = [r for r in songs if matching.norm(r.get("title")) == title]
+        if i < len(rows) and rows[i] in same:  # same position wins when a title repeats
+            as_song(t, rows[i])
+        elif len(same) == 1:
+            as_song(t, same[0])
+
+    # 2. Otherwise look for the song release by name, on this album only.
+    for t in filter(is_video, tracks):
+        artists = names(t.get("artists")) or names(album.get("artists"))
+        try:
+            found = ytm.search(f"{' '.join(artists[:1])} {t.get('title')}", filter="songs", limit=10)
+        except Exception:
+            continue
+        wanted = matching.artist_names(*artists)
+        for r in found:
+            if (r.get("videoId") and r.get("videoType") == SONG
+                    and matching.norm(r.get("title")) == matching.norm(t.get("title"))
+                    and matching.norm((r.get("album") or {}).get("name")) == matching.norm(album.get("title"))
+                    and wanted & matching.artist_names(*names(r.get("artists")))):
+                as_song(t, r)
+                break
+    return album
+
+
+def load_album(browse_id):
+    return normalize_album(prefer_songs(ytm.get_album(browse_id)), browse_id)
+
+
 def fetch_bytes(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -376,7 +434,7 @@ def locate_track(wanted, albums: dict):
             continue
         tried.add(browse_id)
         if browse_id not in albums:
-            albums[browse_id] = normalize_album(ytm.get_album(browse_id), browse_id)
+            albums[browse_id] = load_album(browse_id)
         album = albums[browse_id]
         track = next((t for t in album["tracks"] if t["available"] and matching.norm(t["title"]) == title), None)
         if track:
@@ -603,7 +661,7 @@ def search(q: str):
 @app.get("/api/album/{browse_id}")
 def album(browse_id: str):
     try:
-        return normalize_album(ytm.get_album(browse_id), browse_id)
+        return load_album(browse_id)
     except Exception as e:
         raise HTTPException(502, f"could not load album: {friendly_error(e)}")
 
@@ -619,7 +677,7 @@ def enqueue(req: QueueReq):
             if j["browseId"] == req.browseId and j["status"] in ("queued", "running"):
                 raise HTTPException(409, "already in the queue")
     try:
-        a = normalize_album(ytm.get_album(req.browseId), req.browseId)
+        a = load_album(req.browseId)
     except Exception as e:
         raise HTTPException(502, f"could not load album: {friendly_error(e)}")
     if not a["tracks"]:
