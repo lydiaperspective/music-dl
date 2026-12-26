@@ -26,6 +26,38 @@ HTTPS encrypts the connection. The app itself has no user login, so restrict
 access to trusted clients. The optional separate browser service has its own
 network configuration.
 
+### Tailscale Serve
+
+When proxying the container through Tailscale Serve, publish the container
+port on a host port bound only to loopback. For example, use
+`127.0.0.1:8082:8080` in Compose and set the Serve backend to
+`https://127.0.0.1:8082`. The container speaks HTTPS; an `http://` backend
+will not work. No firewalld port opening is needed for Tailscale Serve.
+
+Serve must trust the container's private CA. The Compose config directory is
+mounted at `/config`; on the host the generated CA is in
+`config/tls/ca.crt` (or the corresponding host path if Compose uses an
+absolute volume path). Test the backend certificate with:
+
+```sh
+curl --cacert /path/to/config/tls/ca.crt \
+  https://127.0.0.1:8082/api/config
+```
+
+On Arch Linux, add the CA to the system trust store so the Tailscale Serve
+proxy can verify the backend:
+
+```sh
+sudo install -Dm644 /path/to/config/tls/ca.crt \
+  /etc/ca-certificates/trust-source/anchors/music-dl-ca.crt
+sudo trust extract-compat
+```
+
+Then verify that `curl https://127.0.0.1:8082/api/config` succeeds without
+`--cacert`. If it does but Serve still cannot reach the backend, restart
+`tailscaled` to reload the trust store. Keep the published host port bound to
+`127.0.0.1`; the app does not provide user authentication.
+
 ## AppImage
 
 The desktop window connects only to `https://127.0.0.1:18443`. Keep this
