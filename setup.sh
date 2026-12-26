@@ -64,14 +64,21 @@ else
 fi
 
 say "Waiting for the downloader"
+hosts=$(podman inspect -f '{{range .Config.Env}}{{println .}}{{end}}' music-dl | sed -n 's/^TLS_HOSTS=//p')
+host=${hosts%%[ ,]*}
+host=${host:-127.0.0.1}
+if [[ "$host" == *:* ]]; then host="[$host]"; fi
+url="https://$host:8080"
 ok=0
 for _ in $(seq 1 40); do
-  if curl -fsS http://localhost:8080/api/config >/dev/null 2>&1; then ok=1; break; fi
+  trust=()
+  if [[ -f config/tls/ca.crt ]]; then trust=(--cacert config/tls/ca.crt); fi
+  if curl --noproxy '*' --connect-to "$host:8080:127.0.0.1:8080" "${trust[@]}" -fsS "$url/api/config" >/dev/null 2>&1; then ok=1; break; fi
   sleep 1
 done
 if (( ok )); then
-  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
-  echo "Up!  http://localhost:8080${ip:+   (or http://$ip:8080)}"
+  echo "Up!  $url"
+  if [[ -f config/tls/ca.crt ]]; then echo "Trust config/tls/ca.crt on your clients. See HTTPS.md."; fi
   (( START_BROWSER )) && echo "Browser: http://localhost:3000"
 else
   echo "The downloader didn't answer on port 8080. Last log lines:"

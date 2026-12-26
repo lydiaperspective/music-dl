@@ -3,4 +3,8 @@ set -eu
 export PATH="$APPDIR/media/bin:$PATH"
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 unset PYTHONHOME PYTHONPATH
+if [ "${1:-}" = "--spotify-login" ]; then
+    shift
+    exec "$APPDIR/python/bin/python3" "$APPDIR/spotify_login.py" "$@"
+fi
 exec "$APPDIR/python/bin/python3" "$APPDIR/launcher.py" "$@"

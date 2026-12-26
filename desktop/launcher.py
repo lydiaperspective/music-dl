@@ -7,10 +7,11 @@ import socket
 import sys
 from tempfile import NamedTemporaryFile
 from threading import Thread
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-import webbrowser
 
+import secrets
+import subprocess
+import time
+from starlette.responses import PlainTextResponse
 import uvicorn
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -24,8 +25,6 @@ defaults = {
     "YTDLP_UPDATE_HOURS": "6",
     "CONFIG_DIR": str(base),
     "REMOTE_BROWSER_PROFILE": "",
-    "REMOTE_BROWSER_URL": "",
-    "REMOTE_BROWSER_START_URL": "",
 }
 
 
@@ -56,113 +55,64 @@ def save(values):
 
 
 def launch(values, test):
-    os.environ.update(values)
+    os.environ.update(values, REMOTE_BROWSER_START_URL="", REMOTE_BROWSER_URL="")
     from app import main
+
+    secret = secrets.token_hex(32)
+    local = TrustedHostMiddleware(main.app, allowed_hosts=["127.0.0.1"])
+
+    async def protected(scope, receive, send):
+        if scope["type"] == "http" and scope["path"] not in ("/api/spotify/callback", "/api/youtube/callback") and dict(scope["headers"]).get(b"x-music-session") != secret.encode():
+            return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
+        await local(scope, receive, send)
+
     sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-    app = TrustedHostMiddleware(main.app, allowed_hosts=["127.0.0.1"])
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    from app.tls import prepare
+    cert, key = prepare(base / "tls", "127.0.0.1,localhost")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 18443))
+    url = f"https://127.0.0.1:{sock.getsockname()[1]}"
+    server = uvicorn.Server(uvicorn.Config(protected, log_level="warning",
+                                           ssl_certfile=str(cert), ssl_keyfile=str(key)))
     worker = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     worker.start()
-
-    def close():
-        if any(j["status"] in ("running", "queued") for j in main.list_queue()):
-            if not messagebox.askyesno("Quit Music DL?", "Stop active and queued downloads?"):
-                return
-        server.should_exit = True
-        worker.join(2)
-        root.destroy()
-
-    for widget in root.winfo_children():
-        widget.destroy()
-    root.protocol("WM_DELETE_WINDOW", close)
-    panel = ttk.Frame(root, padding=24)
-    panel.pack()
-    ttk.Label(panel, text="Music DL", font=("Sans", 18, "bold")).pack()
-    ttk.Label(panel, text=url).pack(pady=10)
-    ttk.Label(panel, text="Keep this window open during downloads.\nRelaunch to change settings.").pack()
-    ttk.Button(panel, text="Open Music DL", command=lambda: webbrowser.open(url)).pack(pady=14)
-    ttk.Button(panel, text="Quit", command=close).pack()
-
-    def ready():
+    while not server.started:
         if not worker.is_alive():
             raise RuntimeError("Local server failed to start.")
-        if not server.started:
-            root.after(100, ready)
-        elif test:
-            from urllib.request import urlopen
-            with urlopen(url + "/api/config", timeout=5) as response:
-                assert json.load(response)["format"] == values["AUDIO_FORMAT"]
-            with urlopen(url, timeout=5) as response:
-                assert response.status == 200
-            close()
-            print("Desktop smoke test passed")
-        else:
-            webbrowser.open(url)
+        time.sleep(.05)
 
-    root.after(100, ready)
-
-
-def show_settings(test):
-    saved = json.loads(settings.read_text()) if settings.exists() else {}
-    fields = {}
-    tabs = ttk.Notebook(root)
-    tabs.pack(padx=16, pady=16, fill="both", expand=True)
-    basic, advanced = (ttk.Frame(tabs, padding=16) for _ in range(2))
-    tabs.add(basic, text="Downloads")
-    tabs.add(advanced, text="Advanced")
-
-    def browse(var):
-        folder = filedialog.askdirectory(initialdir=var.get() or str(home))
-        if folder:
-            var.set(folder)
-
-    labels = ["Music folder", "Format", "Bitrate (kbps)", "Update every (hours)",
-              "Config folder", "Firefox profile folder", "Browser URL", "Start URL"]
-    for i, (key, default) in enumerate(defaults.items()):
-        parent = basic if i < 4 else advanced
-        row = i % 4
-        var = fields[key] = tk.StringVar(value=saved.get(key, os.getenv(key, default)))
-        ttk.Label(parent, text=labels[i]).grid(row=row, column=0, sticky="w", pady=8)
-        if key == "AUDIO_FORMAT":
-            widget = ttk.Combobox(parent, textvariable=var, values=("m4a", "mp3", "opus"), state="readonly")
-        else:
-            widget = ttk.Entry(parent, textvariable=var, width=38)
-        widget.grid(row=row, column=1, padx=10, sticky="ew")
-        if key.endswith(("_DIR", "_PROFILE")):
-            ttk.Button(parent, text="Browse…", command=lambda v=var: browse(v)).grid(row=row, column=2)
-    ttk.Label(basic, text="Bitrate 0 uses the encoder default. Opus ignores bitrate.\nUpdate interval 0 checks yt-dlp only at startup.").grid(row=4, columnspan=3, sticky="w", pady=12)
-    ttk.Label(advanced, text="Choose a trusted private config folder for cookies and updates.\nLeave the last three fields blank unless using a separate browser.").grid(row=4, columnspan=3, sticky="w", pady=12)
-
-    def start():
-        values = {k: v.get().strip() for k, v in fields.items()}
-        try:
-            save(values)
-        except (ValueError, OSError) as exc:
-            if test:
-                raise
-            messagebox.showerror("Check settings", str(exc))
-            return
-        launch(values, test)
-
-    ttk.Button(root, text="Save and open Music DL", command=start).pack(pady=(0, 16))
+    folder = Path(__file__).resolve().parent
+    command = [folder / "electron/electron", folder / "window", "--disable-setuid-sandbox"]
     if test:
-        root.after(100, start)
+        command.append("--smoke-test")
+    try:
+        return subprocess.call(command, env=dict(os.environ, MUSIC_ORIGIN=url, MUSIC_CERT=str(cert),
+                               MUSIC_SESSION=secret, MUSIC_VALUES=json.dumps(values),
+                               MUSIC_PYTHON=sys.executable))
+    finally:
+        server.should_exit = True
+        worker.join(3)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    root = tk.Tk()
-    root.title("Music DL")
-    test = "--smoke-test" in sys.argv
-
-    def failure(kind, error, trace):
-        if test:
-            raise SystemExit(str(error))
-        messagebox.showerror("Music DL", str(error))
-        root.destroy()
-
-    root.report_callback_exception = failure
-    show_settings(test)
-    root.mainloop()
+    if "--save" in sys.argv:
+        try:
+            data = json.load(sys.stdin)
+            save({key: data[key].strip() for key in defaults})
+        except (ValueError, OSError, KeyError) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    saved = json.loads(settings.read_text()) if settings.exists() else {}
+    values = {key: saved.get(key, os.getenv(key, default)) for key, default in defaults.items()}
+    try:
+        save(values)
+    except (ValueError, OSError):
+        # Leave a disconnected disk's settings intact until the user edits them.
+        values = defaults.copy()
+        os.environ["MUSIC_RECOVERY"] = json.dumps(saved)
+    result = launch(values, "--smoke-test" in sys.argv)
+    if result == 42:
+        os.environ.pop("MUSIC_RECOVERY", None)
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    sys.exit(result)

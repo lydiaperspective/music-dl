@@ -463,6 +463,8 @@ def cancel_or_remove(jid: str):
             raise HTTPException(404, "no such job")
         if job["status"] == "queued":
             job["status"] = "cancelled"
+            if job.get("kind") == "track":
+                job["_source"].unlink(missing_ok=True)
         elif job["status"] == "running":
             job["_cancel"] = True
         else:
@@ -684,5 +686,128 @@ def library_stream(path: str):
         raise HTTPException(404, "not found")
     return FileResponse(f, media_type=AUDIO_TYPES[f.suffix.lower()])  # supports Range requests for seeking
 
+
+@app.get("/api/local-tracks")
+def local_tracks():
+    tracks = []
+    for artist in subdirs(MUSIC_DIR):
+        if artist.is_symlink():
+            continue
+        for album in subdirs(artist):
+            if album.is_symlink():
+                continue
+            has_cover = find_cover(album) is not None
+            for f in sorted(album.iterdir()):
+                if f.is_symlink() or not f.is_file() or f.name.startswith(".") or f.suffix.lower() not in AUDIO_TYPES:
+                    continue
+                t = track_info(f)
+                tracks.append(dict(path=f.relative_to(MUSIC_DIR).as_posix(), title=t["title"],
+                                   artist=t["artist"] or artist.name, album=album.name, hasCover=has_cover))
+    return tracks
+
+
+from . import playlists, spotify_auth
+app.include_router(spotify_auth.router)
+
+# Local track imports run independently of the album worker.
+track_queue = queue.Queue()
+
+
+def finish_import(job):
+    """Validate and tag the staged local copy, then publish it to the music library."""
+    source = job["_source"]
+    audio = MutagenFile(source, easy=True)
+    if audio is None or not getattr(audio.info, "length", 0):
+        raise ValueError("Choose a valid audio file.")
+    formats = {".mp3": "EasyMP3", ".m4a": "EasyMP4", ".flac": "FLAC",
+               ".opus": "OggOpus", ".ogg": "OggVorbis"}
+    if type(audio).__name__ != formats[source.suffix]:
+        raise ValueError("Audio format does not match the file extension.")
+    # Only retag the staged copy, so Spotify entries can match after a refresh.
+    audio["title"] = [job["title"]]
+    audio["artist"] = [job["artist"]]
+    audio.save()
+    folder = lib_path(sanitize(job["artist"])[:55] + "/Playlist imports")
+    folder.mkdir(parents=True, exist_ok=True)
+    name = sanitize(job["title"])[:55]
+    with lock:
+        if job["_cancel"]:
+            job["status"] = "cancelled"
+            return
+        target = folder / (name + source.suffix)
+        for path in folder.iterdir():
+            if path.suffix.lower() in AUDIO_TYPES and path.is_file():
+                info = track_info(path)
+                if (info["artist"], info["title"]) == (job["artist"], job["title"]):
+                    job.update(status="done", done=1, path=path.relative_to(MUSIC_DIR.resolve()).as_posix())
+                    return
+        if target.exists():
+            target = folder / (name + "-" + job["id"][:8] + source.suffix)
+        # Publish atomically without replacing an existing file.
+        os.link(source, target)
+        job.update(status="done", done=1, path=target.relative_to(MUSIC_DIR.resolve()).as_posix())
+
+
+def track_worker():
+    while True:
+        jid = track_queue.get()
+        with lock:
+            job = jobs.get(jid)
+            if not job or job["status"] != "queued":
+                continue
+            job["status"] = "running"
+        try:
+            finish_import(job)
+        except Exception as exc:
+            with lock:
+                job["errors"].append(str(exc)[:240] or "Invalid audio file.")
+                job["status"] = "failed"
+        finally:
+            job["_source"].unlink(missing_ok=True)
+            job["finished"] = time.time()
+
+
+@app.post("/api/queue/track")
+def enqueue_track(key: str, revision: int, index: int, file: UploadFile = File(...)):
+    """Stage one user-selected file. The playlist revision pins the selected row during upload."""
+    with playlists.lock:
+        item = playlists.read()["lists"].get(key)
+        if not item or revision != item["revision"] or not 0 <= index < len(item["tracks"]):
+            raise HTTPException(409, "Playlist changed. Refresh before importing.")
+        track = item["tracks"][index]
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in AUDIO_TYPES:
+        raise HTTPException(400, "Choose MP3, M4A, FLAC, Ogg Vorbis or Opus.")
+    if not file.size or file.size > 512 * 1024 * 1024:
+        raise HTTPException(400, "Choose a non-empty file up to 512 MB.")
+    jid = uuid.uuid4().hex
+    INCOMING.mkdir(parents=True, exist_ok=True)
+    if INCOMING.is_symlink():
+        raise HTTPException(400, "Invalid staging directory.")
+    source = INCOMING / (jid + suffix)
+    job = dict(id=jid, kind="track", browseId=None, artist=track["artist"], title=track["title"],
+               status="queued", created=time.time(), finished=None, done=0, total=1,
+               errors=[], _source=source, _cancel=False)
+    try:
+        with source.open("xb") as out:
+            shutil.copyfileobj(file.file, out)
+        with lock:
+            if any(j.get("kind") == "track" and j["status"] in ("queued", "running")
+                   and (j["artist"], j["title"]) == (job["artist"], job["title"]) for j in jobs.values()):
+                raise HTTPException(409, "This track is already queued.")
+            jobs[jid] = job
+            job_order.append(jid)
+            track_queue.put(jid)
+            return public(job)
+    except Exception:
+        source.unlink(missing_ok=True)
+        raise
+
+
+threading.Thread(target=track_worker, daemon=True).start()
+
+
+app.include_router(playlists.router)
+threading.Thread(target=playlists.run, daemon=True).start()
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

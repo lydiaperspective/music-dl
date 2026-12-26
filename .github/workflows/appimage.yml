@@ -16,15 +16,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth desktop-file-utils
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth desktop-file-utils libgtk-3-0t64 libnss3 libasound2t64 ffmpeg
+      - run: uv run --no-project --python 3.12 --with fastapi python -m unittest discover -s tests
+      - run: PYTHONPATH=. uv run --no-project --python 3.12 --with-requirements requirements.txt python tests/track_import_check.py
       - run: bash desktop/build.sh
       - name: Verify packaged launcher and local API
         run: |
           export HOME=$(mktemp -d)
-          timeout 90 xvfb-run -a ./MusicDL-x86_64.AppImage --appimage-extract-and-run --smoke-test | grep -F 'Desktop smoke test passed'
+          MUSIC_RESTART_TEST=1 ELECTRON_DISABLE_SANDBOX=1 timeout 120 xvfb-run -a ./MusicDL-x86_64.AppImage --appimage-extract-and-run --smoke-test | grep -F 'Desktop smoke test passed'
         shell: bash
       - uses: actions/upload-artifact@v4
         with:
           name: MusicDL-x86_64
           path: MusicDL-x86_64.AppImage
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MusicDL-x86_64
+      - name: Publish tested Linux build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum MusicDL-x86_64.AppImage > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" MusicDL-x86_64.AppImage SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Music DL $GITHUB_REF_NAME" \
+            --notes "Linux x86-64. Make the AppImage executable with \`chmod +x MusicDL-x86_64.AppImage\`. See [playlist and Spotify setup](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/PLAYLISTS.md)."

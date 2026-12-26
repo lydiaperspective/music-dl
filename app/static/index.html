@@ -83,6 +83,7 @@
   ol.tracks li { cursor:pointer; }
   ol.tracks li:hover { background:var(--panel2); }
 </style>
+<link rel="stylesheet" href="/playlists.css">
 </head>
 <body>
 <header>
@@ -90,6 +91,7 @@
   <nav class="tabs">
     <button class="tab active" data-tab="search">Search</button>
     <button class="tab" data-tab="library">Library</button>
+    <button class="tab" data-tab="lists">Playlists</button>
   </nav>
   <form id="searchForm">
     <input type="search" id="q" placeholder="Search albums (artist, title)…" autofocus>
@@ -97,6 +99,7 @@
   </form>
   <span class="badge" id="ytdlpBadge" title="Click to check for a yt-dlp update">yt-dlp: …</span>
   <span class="badge" id="cookieBadge" title="Manage cookies.txt">cookies: …</span>
+  <button class="ghost small" id="desktopSettings">Settings</button>
 </header>
 
 <div class="layout">
@@ -110,6 +113,7 @@
       <div id="libStatus" class="empty"></div>
       <div id="libList"></div>
     </div>
+    <section id="lists" hidden></section>
   </main>
   <aside>
     <h2>Queue <button class="ghost small" id="clearBtn">Clear finished</button></h2>
@@ -178,6 +182,7 @@
     <button class="ghost" id="pPrev" title="Previous">⏮</button>
     <button id="pPlay" title="Play/pause">▶</button>
     <button class="ghost" id="pNext" title="Next">⏭</button>
+    <button class="ghost" id="repeat" title="Repeat off">↻</button>
   </div>
   <input type="range" id="pSeek" min="0" max="1000" value="0">
   <span id="pTime">0:00 / 0:00</span>
@@ -260,11 +265,14 @@ async function addQueue(id, btn) {
   catch (err) { toast(err.message, true); }
   finally { if (btn) btn.disabled = false; }
 }
-const statusText = j => ({queued:"Queued", running:`Downloading ${j.done}/${j.total}${j.current ? " — " + j.current : ""}`,
+const statusText = j => j.kind === "track" ?
+  ({queued:"Track queued",running:"Importing track…",done:"Track imported",cancelled:"Cancelled",failed:"Import failed"}[j.status]) :
+  ({queued:"Queued", running:`Downloading ${j.done}/${j.total}${j.current ? " — " + j.current : ""}`,
   done:`Done (${j.total} tracks)`, cancelled:"Cancelled", failed:"Failed"}[j.status] || j.status);
 async function refreshQueue() {
   try {
     const jobs = await api("/api/queue");
+    window.dispatchEvent(new CustomEvent("queueUpdate",{detail:jobs}));
     $("#queue").innerHTML = jobs.length ? jobs.slice().reverse().map(j => {
       const pct = j.total ? Math.round(100 * j.done / j.total) : 0;
       return `<div class="job">
@@ -364,7 +372,8 @@ setInterval(() => { if (!document.hidden) refreshYtdlp(); }, 60000);
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
   const lib = b.dataset.tab === "library";
-  $("#searchView").hidden = lib; $("#libraryView").hidden = !lib; $("#searchForm").style.display = lib ? "none" : "";
+  const lists = b.dataset.tab === "lists"; $("#lists").hidden = !lists; if (lists) openLists();
+  $("#searchView").hidden = lib || lists; $("#libraryView").hidden = !lib; $("#searchForm").style.display = lib || lists ? "none" : "";
   if (lib) loadLibrary();
 });
 
@@ -426,6 +435,7 @@ function playList(album, i) {
   playAt(i);
 }
 function playAt(i) {
+  if (repeatMode === 1 && playlist.length) i = (i + playlist.length) % playlist.length;
   if (i < 0 || i >= playlist.length) return;
   idx = i; const t = playlist[i];
   audio.src = "/api/library/stream?path=" + encodeURIComponent(t.path);
@@ -439,7 +449,7 @@ function playAt(i) {
       artwork: t.cover ? [{src: new URL(t.cover, location.href).href}] : []});
   }
 }
-audio.addEventListener("ended", () => playAt(idx + 1));
+audio.addEventListener("ended", () => playAt(repeatMode === 2 ? idx : idx + 1));
 audio.addEventListener("play", () => $("#pPlay").textContent = "⏸");
 audio.addEventListener("pause", () => $("#pPlay").textContent = "▶");
 audio.addEventListener("timeupdate", () => {
@@ -457,5 +467,16 @@ if ("mediaSession" in navigator) {
   navigator.mediaSession.setActionHandler("nexttrack", () => playAt(idx + 1));
 }
 </script>
+<link rel="stylesheet" href="/accounts.css">
+<dialog id="accounts" aria-labelledby="settingsTitle">
+  <div class="accountTop"><h2 id="settingsTitle">Settings</h2><button class="ghost small" id="closeSettings">Done</button></div>
+  <button hidden id="preferences" class="ghost">Folders and audio settings</button>
+  <h3>Connected accounts</h3>
+  <p>Sign in once for this library. Anyone with access to this app shares its connections.</p>
+  <div id="providers"></div>
+  <p id="accountError" role="alert"></p>
+</dialog>
+<script src="/accounts.js"></script>
+<script src="/playlists.js"></script>
 </body>
 </html>
