@@ -62,7 +62,7 @@ def launch(values, test):
     local = TrustedHostMiddleware(main.app, allowed_hosts=["127.0.0.1"])
 
     async def protected(scope, receive, send):
-        if scope["type"] == "http" and scope["path"] != "/api/spotify/callback" and dict(scope["headers"]).get(b"x-music-session") != secret.encode():
+        if scope["type"] == "http" and scope["path"] not in ("/api/spotify/callback", "/api/youtube/callback") and dict(scope["headers"]).get(b"x-music-session") != secret.encode():
             return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
         await local(scope, receive, send)
 

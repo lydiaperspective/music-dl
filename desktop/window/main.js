@@ -17,7 +17,7 @@ function makeWindow(options, script) {
   w.removeMenu();
   w.webContents.on("will-navigate", event => event.preventDefault());
   w.webContents.setWindowOpenHandler(({url}) => {
-    if (url.startsWith("https://open.spotify.com/playlist/") || url.startsWith("https://accounts.spotify.com/authorize?") || url === "https://developer.spotify.com/dashboard") shell.openExternal(url);
+    if (url.startsWith("https://accounts.google.com/o/oauth2/v2/auth?") || url === "https://console.cloud.google.com/apis/credentials" || url.startsWith("https://open.spotify.com/playlist/") || url.startsWith("https://accounts.spotify.com/authorize?") || url === "https://developer.spotify.com/dashboard") shell.openExternal(url);
     return {action:"deny"};
   });
   return w;
@@ -96,6 +96,14 @@ app.whenReady().then(async () => {
       });
     })()`);
     if (!readable) throw Error("Playlist controls clipped");
+    await win.webContents.executeJavaScript('document.querySelector("#desktopSettings").click()');
+    for (let i=0; i<50; i++) {
+      if (await win.webContents.executeJavaScript('document.querySelectorAll("#accounts .signIn").length===2')) break;
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+    if (!await win.webContents.executeJavaScript('document.querySelector("#accounts").open && document.querySelectorAll("#accounts .signIn").length===2 && !document.querySelector("#preferences").hidden'))
+      throw Error("Missing account controls");
+    await win.webContents.executeJavaScript('document.querySelector("#closeSettings").click()');
     await preferences();
     if (!await settings.webContents.executeJavaScript('!!document.querySelector("#MUSIC_DIR")'))
       throw Error("Missing settings");

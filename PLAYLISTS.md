@@ -48,3 +48,30 @@ can match, and inconsistent tags can cause misses. Missing songs are labeled
 and skipped during playback. Add your own files under Music/Artist/Album and
 refresh to match again. No audio is retrieved from Spotify. Podcasts and
 unavailable entries are skipped.
+
+## Settings → Connected accounts
+
+You can connect both services before creating playlists. Each Music DL
+installation saves authorizations in its own persistent config folder.
+A shared Podman server has one set of accounts for all users. Keep it on a
+trusted network and protect access with HTTPS and authentication. The local
+AppImage uses your default browser for consent. Don't enter account passwords
+in Music DL.
+
+- **Sign in with Spotify** uses the Spotify client ID and redirect URI
+  described above. Existing connections work without signing in again.
+- **Sign in with YouTube** uses Google's read-only YouTube Data API to
+  display your connected channel. In Google Cloud, enable YouTube Data
+  API v3, configure OAuth consent and create a Desktop app client for
+  the AppImage or a Web application client for Podman. For a web client
+  register the exact callback displayed in Settings. Download the OAuth
+  client JSON, select it in Settings and continue to Google. The app sends
+  the client ID and secret to your Music DL backend, which saves them with
+  the refresh token. Only do this on a server you trust. A Google app in
+  external testing mode may require adding your account as a test user and
+  reauthorizing after seven days.
+
+Music DL requests fresh access tokens as needed. A revoked or expired grant
+requires reconnecting. Use provider account permissions to revoke access.
+Google OAuth does not provide YouTube browser cookies or authenticate the
+downloader. Cookie management remains separate.

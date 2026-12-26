@@ -10,7 +10,7 @@ chmod +x MusicDL-x86_64.AppImage
 
 If FUSE is unavailable, add `--appimage-extract-and-run`.
 
-Music DL opens directly in its own window. Use **Settings** in the header
+Music DL opens directly in its own window. Use **Settings → Folders and audio settings**
 to choose the music folder, audio preferences, update interval, private
 config directory and optional local Firefox or Waterfox profile. Click
 **Save and restart** when the queue is empty. The app restarts automatically.
@@ -19,7 +19,7 @@ Closing the window stops the local service and playlist checks.
 The profile picker accepts the root directory from Waterfox's
 `about:profiles`. Use **Cookies → Import cookies** for the selected local
 profile. The desktop app does not require a remote browser or its URLs.
-Spotify authorization and explicit external Spotify links use your browser.
+Spotify and YouTube sign-in use your browser. See [account setup](../PLAYLISTS.md).
 
 The embedded Electron window authenticates to a loopback server with a
 temporary session key. Normal launches use Chromium's user namespace

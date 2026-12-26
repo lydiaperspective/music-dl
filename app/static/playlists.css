@@ -32,6 +32,4 @@ main {min-width:0}
 #lists .syncHint {font-size:14px;color:#bcc4d6;margin:6px 0 16px}
 #lists #hours {width:96px}
 #lists details small {color:#bcc4d6;font-size:14px}
-#lists #connectBox {padding-top:8px;border-top:1px solid #414556}
-#lists #client {flex:1 1 240px}
 #lists .controls {row-gap:10px}

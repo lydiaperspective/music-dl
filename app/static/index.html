@@ -99,6 +99,7 @@
   </form>
   <span class="badge" id="ytdlpBadge" title="Click to check for a yt-dlp update">yt-dlp: …</span>
   <span class="badge" id="cookieBadge" title="Manage cookies.txt">cookies: …</span>
+  <button class="ghost small" id="desktopSettings">Settings</button>
 </header>
 
 <div class="layout">
@@ -463,6 +464,16 @@ if ("mediaSession" in navigator) {
   navigator.mediaSession.setActionHandler("nexttrack", () => playAt(idx + 1));
 }
 </script>
+<link rel="stylesheet" href="/accounts.css">
+<dialog id="accounts" aria-labelledby="settingsTitle">
+  <div class="accountTop"><h2 id="settingsTitle">Settings</h2><button class="ghost small" id="closeSettings">Done</button></div>
+  <button hidden id="preferences" class="ghost">Folders and audio settings</button>
+  <h3>Connected accounts</h3>
+  <p>Sign in once for this library. Anyone with access to this app shares its connections.</p>
+  <div id="providers"></div>
+  <p id="accountError" role="alert"></p>
+</dialog>
+<script src="/accounts.js"></script>
 <script src="/playlists.js"></script>
 </body>
 </html>

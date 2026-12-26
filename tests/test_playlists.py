@@ -93,3 +93,28 @@ class PlaylistTests(unittest.TestCase):
         self.assertEqual(json.loads(p.auth.read_text())["refresh_token"], "example")
         with self.assertRaises(p.HTTPException):
             oauth.callback(state, "code")
+
+    def test_youtube_grant_and_channel_refresh(self):
+        from urllib.parse import parse_qs, urlsplit
+        from app import spotify_auth as oauth
+        path = p.auth.parent / "youtube.json"
+        with patch.object(oauth, "youtube", path):
+            login = oauth.youtube_login(oauth.Login(
+                client_id="demo.apps.googleusercontent.com", client_secret="example",
+                redirect="http://127.0.0.1:8888/api/youtube/callback"))
+            args = parse_qs(urlsplit(login["url"]).query)
+            self.assertNotIn("client_secret", args)
+            self.assertEqual(args["access_type"], ["offline"])
+            state = args["state"][0]
+            with self.assertRaises(p.HTTPException):
+                oauth.callback(state, "wrong-provider")
+            responses = [io.BytesIO(b'{"refresh_token":"saved"}'),
+                         io.BytesIO(b'{"access_token":"temporary"}'),
+                         io.BytesIO(b'{"items":[{"snippet":{"title":"My channel"}}]}')]
+            with patch.object(oauth, "urlopen", side_effect=responses):
+                oauth.youtube_callback(state, "example")
+                self.assertTrue(oauth.accounts()["youtube"])
+                self.assertEqual(oauth.channel()["title"], "My channel")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("access_token", json.loads(path.read_text()))
+            self.assertEqual(p.auth.read_text(), "")

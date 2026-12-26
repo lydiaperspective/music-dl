@@ -1,0 +1,13 @@
+#accounts {width:min(560px,94vw);padding:22px;overflow:auto}
+#accounts .accountTop {display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+#accounts h2,#accounts p {margin:0}
+#accounts h3 {margin:22px 0 6px}
+#accounts p,#accounts small {font-size:14px;color:#bcc4d6;overflow-wrap:anywhere}
+#accounts section {background:var(--bg);border-radius:12px;margin-top:16px;padding:16px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+#accounts button {justify-self:start}
+#accounts a {color:var(--accent)}
+#accounts .setup:not([hidden]) {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#accounts input {width:100%;font:inherit;padding:10px;background:var(--panel2);border:1px solid #545c70;border-radius:8px;color:inherit}
+#accounts code {overflow-wrap:anywhere}
+#accounts #accountError {color:var(--err);margin-top:10px}
+#accounts .connected {color:var(--ok)}
