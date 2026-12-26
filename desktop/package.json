@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@deno/linux-x64-glibc": "^2.9.10"
+  }
+}

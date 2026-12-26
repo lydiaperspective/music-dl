@@ -1,0 +1,30 @@
+name: Linux AppImage
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, desktop-appimage]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth desktop-file-utils
+      - run: bash desktop/build.sh
+      - name: Verify packaged launcher and local API
+        run: |
+          export HOME=$(mktemp -d)
+          timeout 90 xvfb-run -a ./MusicDL-x86_64.AppImage --appimage-extract-and-run --smoke-test | grep -F 'Desktop smoke test passed'
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MusicDL-x86_64
+          path: MusicDL-x86_64.AppImage
+          if-no-files-found: error

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Music DL
+Type=Application
+Exec=music-dl
+Icon=music-dl
+Categories=AudioVideo;Audio;
+Terminal=false
