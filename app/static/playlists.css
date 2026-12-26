@@ -33,3 +33,4 @@ main {min-width:0}
 #lists #hours {width:96px}
 #lists details small {color:#bcc4d6;font-size:14px}
 #lists .controls {row-gap:10px}
+#lists .row[hidden] {display:none}

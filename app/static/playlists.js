@@ -85,7 +85,9 @@ const openLists = (() => {
         <small id="syncStatus">${p.checked?'Last checked '+new Date(p.checked*1000).toLocaleString():p.sync?'Checking Spotify…':''} ${esc(p.error)}</small>
       </details>
       <div class="controls"><button id="playAll">▶ Play</button><button id="shuffle" class="ghost">Shuffle</button>
-        <span id="count"></span></div>
+        <button id="syncNow" class="ghost" ${p.spotify?"":"hidden"}>Sync now</button>
+        <span id="count"></span>
+        <button id="missingOnly" class="ghost small" hidden>Show missing</button></div>
       <div id="songs"></div>
       <div id="addArea" ${p.sync?"hidden":""}>
         <h3>Add from library</h3><input type="search" id="findSong" placeholder="Search tracks or artists">
@@ -172,10 +174,48 @@ const openLists = (() => {
       input.onkeydown = e => {if (e.key==="Enter") applySync();};
     }
     if ($("#reconnect")) $("#reconnect").onclick = () => accountSettings();
+    const syncNow = $("#syncNow");
+    syncNow.onclick = async () => {
+      if ($("#name").value!==p.title || $("#notes").value!==p.description || cover!==p.cover ||
+          spotifyId()!==p.spotify || Number(hours.value)!==(p.hours??5)) {
+        toast("Save your edits before syncing.",true);
+        return;
+      }
+      if (!connected && !(await api("/api/accounts")).spotify) {
+        accountSettings(() => {connected=true; syncNow.click();});
+        return;
+      }
+      if (!p.sync && p.tracks.length && !confirm("Replace local playlist entries with Spotify’s order? Automatic sync will stay off.")) return;
+      const key = selected;
+      syncNow.disabled=true;
+      syncNow.textContent="Syncing…";
+      const controls = [...view.querySelectorAll("input,textarea,button")].filter(el =>
+        !el.disabled && !["reload","newList","playAll","shuffle","missingOnly"].includes(el.id));
+      controls.forEach(el => el.disabled=true);
+      try {
+        const item = await api(endpoint+"/"+key+"/sync?revision="+p.revision, {method:"POST"});
+        if (!syncNow.isConnected) return;
+        lists[key]=item;
+        if (!item.error) {
+          catalog = await api("/api/local-tracks");
+          byPath = new Map(catalog.map(t => [t.path,t]));
+          byName = new Map(catalog.map(t => [match(t),t]));
+        }
+        if (!syncNow.isConnected) return;
+        draw($("#playlistSettings").open || !!item.error);
+        toast(item.error || "Synced · "+$("#count").textContent,!!item.error);
+      } catch(e) {report(e);}
+      finally {
+        controls.forEach(el => el.disabled=false);
+        syncNow.disabled=false;
+        syncNow.textContent="Sync now";
+      }
+    };
     if (p.sync) {
       const marker = $("#syncStatus");
       const update = async () => {
         if (!marker.isConnected || view.hidden) return;
+        if (syncNow.disabled) return setTimeout(update,3000);
         try {
           const data = await api(endpoint+"/progress/"+selected+"?revision="+p.revision);
           if (!marker.isConnected) return;
@@ -197,6 +237,12 @@ const openLists = (() => {
     const local = p.tracks.map(resolve);
     const playable = local.filter(Boolean);
     $("#count").textContent = p.tracks.length+" tracks · "+(local.length-playable.length)+" missing";
+    $("#missingOnly").hidden = playable.length===local.length;
+    $("#missingOnly").onclick = event => {
+      const missing = event.target.textContent==="Show missing";
+      event.target.textContent=missing?"Show all":"Show missing";
+      [...$("#songs").children].forEach((row,i) => {row.hidden=missing && !!local[i];});
+    };
     $("#playAll").disabled = $("#shuffle").disabled = !playable.length;
     function play(tracks, start=0) {
       playlist = tracks.map(t => ({...t, cover:p.cover || (t.hasCover ? coverUrl(t.path.split("/")[0],t.album) : "")}));

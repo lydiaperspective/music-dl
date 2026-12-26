@@ -137,7 +137,38 @@ def fetch(item):
     return dict(snapshot=snapshot, tracks=tracks)
 
 
+sync_lock = threading.Lock()
+
+
+@router.post("/{key}/sync")
+def sync_now(key: str, revision: int):
+    if not sync_lock.acquire(blocking=False):
+        raise HTTPException(409, "A Spotify check is already running. Try again shortly.")
+    try:
+        with lock:
+            state = read()
+            item = state["lists"].get(key)
+            if not item or item["revision"] != revision:
+                raise HTTPException(409, "Playlist changed. Refresh before syncing.")
+            if not item["spotify"] or not auth.is_file():
+                raise HTTPException(400, "Connect Spotify and save a playlist URL first.")
+            remaining = state.get("blocked", 0) - time.time()
+            if remaining > 0:
+                raise HTTPException(429, f"Spotify paused requests. Retry in {int(remaining)+1} seconds.")
+        result = synchronize(key, item)
+        if result is None:
+            raise HTTPException(409, "Playlist edited during sync. Refresh and try again.")
+        return result
+    finally:
+        sync_lock.release()
+
+
 def poll():
+    with sync_lock:
+        return poll_next()
+
+
+def poll_next():
     with lock:
         state = read()
         now = time.time()
@@ -148,6 +179,11 @@ def poll():
                 break
         else:
             return False
+    synchronize(key, item)
+    return True
+
+
+def synchronize(key, item):
     blocked = 0
     try:
         change = fetch(item)
@@ -156,18 +192,21 @@ def poll():
         if exc.code == 429:
             delay = exc.headers.get("Retry-After", "")
             blocked = time.time() + max(300, int(delay) if delay.isdigit() else interval)
-        change = dict(error=f"Spotify HTTP {exc.code}. Check account and playlist access.")
+            change = dict(error="Spotify rate limit reached. Sync paused until the cooldown ends.")
+        else:
+            change = dict(error=f"Spotify HTTP {exc.code}. Check account and playlist access.")
     except Exception:
         change = dict(error="Could not read Spotify playlist. Check connection and authorization.")
     with lock:
         state = read()
         current = state["lists"].get(key)
-        if current == item:
+        applied = current == item
+        if applied:
             current.update(change, due=max(time.time() + item.get("hours", 5) * 3600, blocked), revision=item["revision"] + 1)
         if blocked:
             state["blocked"] = blocked
         write(store, state)
-    return True
+    return current if applied else None
 
 
 def run():

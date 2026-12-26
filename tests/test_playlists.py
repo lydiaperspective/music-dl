@@ -118,3 +118,24 @@ class PlaylistTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("access_token", json.loads(path.read_text()))
             self.assertEqual(p.auth.read_text(), "")
+
+    def test_manual_sync_without_enabling_schedule(self):
+        self.body.sync = False
+        self.body.revision = 1
+        item = p.save("first", self.body)
+        with patch.object(p, "fetch", return_value={"tracks": [{"title": "New", "artist": "A"}]}):
+            result = p.sync_now("first", item["revision"])
+        self.assertFalse(result["sync"])
+        self.assertEqual(result["tracks"][0]["title"], "New")
+        self.assertFalse(p.poll())
+
+    def test_manual_sync_early_and_rate_limit(self):
+        with patch.object(p, "fetch", return_value={"tracks": []}):
+            p.poll()
+        with patch.object(p, "fetch", side_effect=HTTPError("", 429, "", {"Retry-After":"600"}, None)) as fetch:
+            item = p.sync_now("first", 2)
+            self.assertTrue(item["error"])
+            with self.assertRaises(p.HTTPException) as error:
+                p.sync_now("first", 3)
+            self.assertEqual(error.exception.status_code, 429)
+            self.assertEqual(fetch.call_count, 1)

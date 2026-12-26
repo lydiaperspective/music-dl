@@ -36,6 +36,12 @@ tracks by the same artists. No listening history or YouTube cookies are used.
 Checks only run while Music DL is open or the container is running.
 Overdue checks resume at startup. The app checks snapshot IDs before fetching
 pages, respects rate-limit cooldowns and preserves the prior list on errors.
+After saving a Spotify URL, use **Sync now** beside Shuffle to check that
+playlist immediately. A manual check works with automatic sync off and
+leaves it off. Confirm before replacing manually arranged tracks. When
+automatic sync is enabled, the next check is scheduled from this one.
+**Show missing** filters the list to entries without matching local files.
+
 Refresh in the UI reloads local data without requesting a Spotify check.
 
 Spotify is the source for track membership and order. The playlist title,
