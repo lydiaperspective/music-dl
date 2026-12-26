@@ -67,9 +67,13 @@ def launch(values, test):
         await local(scope, receive, send)
 
     sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-    server = uvicorn.Server(uvicorn.Config(protected, log_level="warning"))
+    from app.tls import prepare
+    cert, key = prepare(base / "tls", "127.0.0.1,localhost")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 18443))
+    url = f"https://127.0.0.1:{sock.getsockname()[1]}"
+    server = uvicorn.Server(uvicorn.Config(protected, log_level="warning",
+                                           ssl_certfile=str(cert), ssl_keyfile=str(key)))
     worker = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     worker.start()
     while not server.started:
@@ -82,7 +86,7 @@ def launch(values, test):
     if test:
         command.append("--smoke-test")
     try:
-        return subprocess.call(command, env=dict(os.environ, MUSIC_ORIGIN=url,
+        return subprocess.call(command, env=dict(os.environ, MUSIC_ORIGIN=url, MUSIC_CERT=str(cert),
                                MUSIC_SESSION=secret, MUSIC_VALUES=json.dumps(values),
                                MUSIC_PYTHON=sys.executable))
     finally:

@@ -6,3 +6,5 @@ downloads/
 config/
 .venv/
 *.AppImage
+
+.env

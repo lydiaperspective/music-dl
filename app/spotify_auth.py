@@ -70,9 +70,8 @@ def begin(body, provider):
     target = urlsplit(body.redirect)
     if (target.path != f"/api/{provider}/callback" or target.query or target.fragment
             or not target.hostname or target.username or target.password
-            or not (target.scheme == "https" or
-                    (target.scheme == "http" and target.hostname == "127.0.0.1"))):
-        raise HTTPException(400, "Use HTTPS or a loopback callback.")
+            or target.scheme != "https"):
+        raise HTTPException(400, "Use an HTTPS callback.")
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     state = secrets.token_urlsafe()

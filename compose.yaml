@@ -10,6 +10,7 @@ services:
     ports:
       - "8080:8080"
     environment:
+      TLS_HOSTS: "${TLS_HOSTS:-localhost,127.0.0.1}"
       AUDIO_FORMAT: m4a           # opus (copied as-is, no re-encode) | mp3 | m4a
       AUDIO_BITRATE: 192          # kbps for mp3/m4a; ignored for opus
       YTDLP_UPDATE_HOURS: 6       # 0 = only check at startup

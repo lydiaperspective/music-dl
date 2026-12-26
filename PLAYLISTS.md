@@ -21,11 +21,8 @@ tracks by the same artists. No listening history or YouTube cookies are used.
    **Playlist settings**. Paste a Spotify playlist link and turn on **Sync this playlist**.
    This replaces playlist membership and order. Duplicate first to keep a copy.
 2. On first use, create a Web API app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
-   Register the exact redirect URI displayed in Music DL. The AppImage uses
-   a loopback URI without a registered port so Spotify can return to its
-   temporary local port. For a container, open the app on the host at
-   http://127.0.0.1:8080 or through an HTTPS reverse proxy. Plain HTTP LAN
-   addresses are unsupported by Spotify. Add both URIs if using both versions.
+   Register the exact HTTPS redirect URI displayed in Music DL. See
+   [HTTPS setup](HTTPS.md) for certificate trust and LAN configuration.
 3. Enter the client ID, choose **Connect Spotify**, and approve playlist
    read access in your browser. Leave the playlist open until sign-in completes.
    Music DL saves a private refresh credential in the config folder and starts
@@ -62,8 +59,8 @@ in Music DL.
   described above. Existing connections work without signing in again.
 - **Sign in with YouTube** uses Google's read-only YouTube Data API to
   display your connected channel. In Google Cloud, enable YouTube Data
-  API v3, configure OAuth consent and create a Desktop app client for
-  the AppImage or a Web application client for Podman. For a web client
+  API v3, configure OAuth consent and create a Web application client
+  for the AppImage or Podman. In both cases
   register the exact callback displayed in Settings. Download the OAuth
   client JSON, select it in Settings and continue to Google. The app sends
   the client ID and secret to your Music DL backend, which saves them with

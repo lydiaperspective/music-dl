@@ -2,8 +2,8 @@ const accountSettings = (() => {
   const panel = $("#accounts");
   const error = $("#accountError");
   const services = {spotify:"Spotify", youtube:"YouTube"};
-  const remote = location.protocol === "http:" && !["127.0.0.1","localhost"].includes(location.hostname);
-  const origin = location.protocol === "https:" ? location.origin : "http://127.0.0.1:"+location.port;
+  const remote = location.protocol !== "https:";
+  const origin = location.origin;
   let afterSpotify;
 
   async function render(focus) {
@@ -13,7 +13,7 @@ const accountSettings = (() => {
     for (const [key,name] of Object.entries(services)) {
       const spotify = key === "spotify";
       const redirect = origin+"/api/"+key+"/callback";
-      const registered = desktop && spotify ? "http://127.0.0.1/api/spotify/callback" : redirect;
+
       const section = document.createElement("section");
       section.id = key+"Account";
       section.innerHTML = `
@@ -21,13 +21,13 @@ const accountSettings = (() => {
         <p>${spotify?"Read playlists for automatic sync.":"Read your YouTube channel using Google. Browser cookies are managed separately."}</p>
         <button class="signIn ${accounts[key]?"ghost small":""}">${accounts[key]?"Reconnect":"Sign in with"} ${name}</button>
         <div class="setup" hidden>
-          ${remote ? "<p>Open Music DL through HTTPS or on the host at 127.0.0.1 for secure sign-in.</p>" :
+          ${remote ? "<p>Open Music DL through HTTPS for secure sign-in.</p>" :
           spotify ? `<p>Register this redirect URI in your <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer app</a>.</p>
-            <code>${esc(registered)}</code>
+            <code>${esc(redirect)}</code>
             <input aria-label="Spotify client ID" placeholder="Spotify client ID" autocomplete="off">` :
           `<p>Enable YouTube Data API v3 in <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud</a>.
-            ${desktop?"Create a Desktop app OAuth client.":"Create a Web application OAuth client and register this redirect URI."}</p>
-            ${desktop?"":"<code>"+esc(redirect)+"</code>"}
+            Create a Web application OAuth client and register this redirect URI.</p>
+            <code>${esc(redirect)}</code>
             <label>Choose your Google OAuth client JSON
             <input type="file" accept=".json,application/json"></label>`}
           <button class="continue" ${remote?"disabled":""}>Continue to ${spotify?"Spotify":"Google"}</button>
@@ -60,7 +60,7 @@ const accountSettings = (() => {
           if (!desktop) popup=window.open("about:blank","_blank");
           if (!spotify) {
             const json=JSON.parse(await field.files[0].text());
-            const client=desktop?json.installed:json.web;
+            const client=json.web;
             if (!client?.client_id || !client.client_secret)
               throw Error("Choose the correct OAuth client type for this installation.");
             data.client_id=client.client_id;

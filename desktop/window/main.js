@@ -2,6 +2,8 @@ const {app, BrowserWindow, dialog, ipcMain, session, shell} = require("electron"
 const {spawnSync} = require("node:child_process");
 const path = require("node:path");
 const origin = process.env.MUSIC_ORIGIN;
+const {X509Certificate} = require("node:crypto");
+const certificate = new X509Certificate(require("node:fs").readFileSync(process.env.MUSIC_CERT));
 const secret = process.env.MUSIC_SESSION;
 const values = JSON.parse(process.env.MUSIC_VALUES);
 const test = process.argv.includes("--smoke-test");
@@ -24,7 +26,7 @@ function makeWindow(options, script) {
 }
 
 async function busy() {
-  const result = await fetch(origin+"/api/queue",{headers:{"X-Music-Session":secret}});
+  const result = await session.defaultSession.fetch(origin+"/api/queue");
   return (await result.json()).some(j => ["running","queued"].includes(j.status));
 }
 
@@ -60,6 +62,18 @@ ipcMain.handle("apply", async (event, data) => {
 
 app.whenReady().then(async () => {
   const ses = session.defaultSession;
+  const pin = (request, done) => {
+    if (request.hostname !== "127.0.0.1") return done(-3);
+    try {
+      const presented = new X509Certificate(request.certificate.data);
+      const now = Date.now();
+      const valid = presented.fingerprint256 === certificate.fingerprint256 &&
+        presented.checkIP("127.0.0.1") && Date.parse(presented.validFrom) <= now &&
+        now < Date.parse(presented.validTo);
+      done(valid ? 0 : -2);
+    } catch { done(-2); }
+  };
+  ses.setCertificateVerifyProc(pin);
   ses.setPermissionRequestHandler((_wc,_perm,respond) => respond(false));
   ses.webRequest.onBeforeSendHeaders((details, done) => {
     if (details.url.startsWith(origin+"/")) details.requestHeaders["X-Music-Session"] = secret;
@@ -113,7 +127,10 @@ app.whenReady().then(async () => {
     }
     const folder = await settings.webContents.executeJavaScript('document.querySelector("#MUSIC_DIR").value');
     if (folder !== values.MUSIC_DIR) throw Error("Settings failed to load");
-    const response = await fetch(origin+"/api/config");
+    const isolated = session.fromPartition("smoke");
+    isolated.setCertificateVerifyProc(pin);
+    const response = await isolated.fetch(origin+"/api/config");
+    await busy();
     if (response.status !== 403) throw Error("Missing session protection");
     if (process.env.MUSIC_RESTART_TEST && values.AUDIO_FORMAT !== "mp3") {
       await settings.webContents.executeJavaScript('document.querySelector("#AUDIO_FORMAT").value="mp3";document.querySelector("#apply").click()');

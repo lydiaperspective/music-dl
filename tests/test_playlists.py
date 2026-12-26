@@ -83,7 +83,7 @@ class PlaylistTests(unittest.TestCase):
     def test_login_and_replay(self):
         from urllib.parse import parse_qs, urlsplit
         from app import spotify_auth as oauth
-        result = oauth.login(oauth.Login(client_id="b"*32, redirect="http://127.0.0.1:8080/api/spotify/callback"))
+        result = oauth.login(oauth.Login(client_id="b"*32, redirect="https://127.0.0.1:8080/api/spotify/callback"))
         args = parse_qs(urlsplit(result["url"]).query)
         self.assertEqual(args["code_challenge_method"], ["S256"])
         state = args["state"][0]
@@ -101,7 +101,7 @@ class PlaylistTests(unittest.TestCase):
         with patch.object(oauth, "youtube", path):
             login = oauth.youtube_login(oauth.Login(
                 client_id="demo.apps.googleusercontent.com", client_secret="example",
-                redirect="http://127.0.0.1:8888/api/youtube/callback"))
+                redirect="https://127.0.0.1:8888/api/youtube/callback"))
             args = parse_qs(urlsplit(login["url"]).query)
             self.assertNotIn("client_secret", args)
             self.assertEqual(args["access_type"], ["offline"])

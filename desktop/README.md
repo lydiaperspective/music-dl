@@ -1,7 +1,7 @@
 # Music DL for Linux x86-64
 
 Download the AppImage from [GitHub Releases](https://github.com/lydiaperspective/music-dl/releases/latest). See [playlist setup](../PLAYLISTS.md).
-On a Linux desktop with GTK 3, NSS, ALSA and X11 or XWayland, run
+On a Linux desktop with GTK 3, NSS, OpenSSL 3, ALSA and X11 or XWayland, run
 
 ```sh
 chmod +x MusicDL-x86_64.AppImage
@@ -19,7 +19,7 @@ Closing the window stops the local service and playlist checks.
 The profile picker accepts the root directory from Waterfox's
 `about:profiles`. Use **Cookies → Import cookies** for the selected local
 profile. The desktop app does not require a remote browser or its URLs.
-Spotify and YouTube sign-in use your browser. See [account setup](../PLAYLISTS.md).
+Spotify and YouTube sign-in use your browser. See [HTTPS setup](../HTTPS.md) and [account setup](../PLAYLISTS.md).
 
 The embedded Electron window authenticates to a loopback server with a
 temporary session key. Normal launches use Chromium's user namespace
